@@ -1,0 +1,46 @@
+# The `squirrel` Debian package (decisions S22, S27). Built by `make deb` for ARCH=arm64 (Raspberry Pi) or amd64
+# (testing). It owns only its own paths and drop-ins; purging it removes squirrel's state but never data.
+name: squirrel
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: admin
+priority: optional
+maintainer: "Squirrel maintainers <https://github.com/wymp/squirrel/issues>"
+description: |-
+  Your own private file cloud, in a box you plug into the wall.
+  Squirrel turns a Raspberry Pi and a drive into a sync hub (Syncthing) and/or an
+  append-only backup target (restic), set up from a phone and managed from a web
+  dashboard.
+vendor: wymp
+homepage: https://github.com/wymp/squirrel
+license: AGPL-3.0-or-later
+
+# systemd runs squirrel's services and provides systemd-sysusers and systemd-tmpfiles for the postinstall script.
+depends:
+  - systemd
+  # Keeps the repository's keys current, so updates keep verifying after a key rotation (S27).
+  - squirrel-archive-keyring
+
+contents:
+  - src: bin/linux-${ARCH}/squirrel-manager
+    dst: /usr/bin/squirrel-manager
+  - src: bin/linux-${ARCH}/squirrel-provision
+    dst: /usr/bin/squirrel-provision
+  - src: bin/linux-${ARCH}/squirrel-helper
+    dst: /usr/sbin/squirrel-helper
+  - src: packaging/systemd/squirrel-firstboot.service
+    dst: /usr/lib/systemd/system/squirrel-firstboot.service
+  - src: packaging/systemd/squirrel-manager.service
+    dst: /usr/lib/systemd/system/squirrel-manager.service
+  - src: packaging/systemd/squirrel.sysusers
+    dst: /usr/lib/sysusers.d/squirrel.conf
+  - src: packaging/systemd/squirrel.tmpfiles
+    dst: /usr/lib/tmpfiles.d/squirrel.conf
+  - src: LICENSE
+    dst: /usr/share/doc/squirrel/copyright
+
+scripts:
+  postinstall: packaging/scripts/postinst.sh
+  preremove: packaging/scripts/prerm.sh
+  postremove: packaging/scripts/postrm.sh

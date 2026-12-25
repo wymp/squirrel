@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Squirrel</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
+  code, pre { font-family: ui-monospace, monospace; background: #f3f3f3; border-radius: 4px; }
+  pre { padding: .75rem 1rem; overflow-x: auto; }
+  @media (prefers-color-scheme: dark) { body { background: #151515; color: #ddd; } code, pre { background: #262626; } a { color: #8ab4ff; } }
+</style>
+</head>
+<body>
+<h1>Squirrel</h1>
+<p>Your own private file cloud, in a box you plug into the wall: a Raspberry Pi and a drive that sync your devices
+and keep append-only backups. Source, documentation and status: <a href="https://github.com/wymp/squirrel">github.com/wymp/squirrel</a>.</p>
+<h2>Install on Raspberry Pi OS</h2>
+<p>On a 64-bit Raspberry Pi OS (or Debian 13) system:</p>
+<pre>curl -fsSL https://wymp.github.io/squirrel/install.sh | sudo sh</pre>
+<p>Squirrel is a set of ordinary Debian packages. It leaves the rest of the system yours.</p>
+<h2>apt repository</h2>
+<p>The installer sets this up for you. To do it by hand, install <a href="apt/squirrel-archive-keyring.asc">the signing keys</a>
+as <code>/usr/share/keyrings/squirrel-archive-keyring.asc</code> and add <code>/etc/apt/sources.list.d/squirrel.sources</code>:</p>
+<pre>Types: deb
+URIs: https://wymp.github.io/squirrel/apt/
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/squirrel-archive-keyring.asc</pre>
+<p>Use <code>Suites: testing</code> to get new versions about a week early.</p>
+</body>
+</html>

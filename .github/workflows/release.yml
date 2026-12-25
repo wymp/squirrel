@@ -1,0 +1,110 @@
+# Releases (decision S27): a tag vX.Y.Z builds the packages, attaches them to a GitHub release, and republishes the
+# apt repository on GitHub Pages. A tag with a hyphen (v0.3.0-rc.1) is a prerelease and goes to the testing suite only.
+# Run it by hand (workflow_dispatch) to republish the repository without a new release.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: test
+        run: go test -race ./...
+      - name: build packages
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          make deb ARCH=arm64 VERSION="$GITHUB_REF_NAME" DEB_VERSION="${version//-/\~}"
+          make deb ARCH=amd64 VERSION="$GITHUB_REF_NAME" DEB_VERSION="${version//-/\~}"
+          make deb-keyring
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--verify-tag --generate-notes)
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*.deb
+
+  publish:
+    needs: build
+    if: always() && (needs.build.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
+      - name: gather packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # stable: the 3 newest releases; testing: the 3 newest releases or prereleases. A release's packages stay
+        # downloadable from its release page after they leave the repository.
+        run: |
+          mkdir -p debs/stable debs/testing
+          gh release list --limit 50 --json tagName,isPrerelease,isDraft \
+            --jq '.[] | select(.isDraft | not) | [.tagName, .isPrerelease] | @tsv' > releases.tsv
+          awk -F'\t' '$2=="false"' releases.tsv | head -3 | cut -f1 > stable.txt
+          head -3 releases.tsv | cut -f1 > testing.txt
+          for suite in stable testing; do
+            while read -r tag; do
+              gh release download "$tag" --pattern '*.deb' --dir "debs/$suite" --skip-existing
+            done < "$suite.txt"
+          done
+          ls -R debs
+      - name: import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "::error::APT_SIGNING_KEY isn't set; see docs/maintainers/apt-signing.md"; exit 1; }
+          echo "$APT_SIGNING_KEY" | gpg --batch --import
+          mkdir -p ~/.gnupg
+          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
+          echo "passphrase-file $RUNNER_TEMP/passphrase" >> ~/.gnupg/gpg.conf
+          printf '%s' "$APT_SIGNING_PASSPHRASE" > "$RUNNER_TEMP/passphrase"
+          gpgconf --kill gpg-agent
+      - name: assemble the repository
+        env:
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_SUBKEY }}!
+        run: |
+          args=()
+          for suite in stable testing; do
+            ls debs/$suite/*.deb >/dev/null 2>&1 && args+=("$suite=debs/$suite")
+          done
+          scripts/apt-repo site/apt "${args[@]}"
+          # The keyring for the installer, merged from the keys in this commit.
+          h="$(mktemp -d)"; gpg --homedir "$h" --batch --quiet --import packaging/keyring/keys/*.asc
+          gpg --homedir "$h" --batch --armor --export > site/apt/squirrel-archive-keyring.asc
+          cp scripts/install.sh site/install.sh
+          cp docs/site/index.html site/index.html
+          rm -f "$RUNNER_TEMP/passphrase"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,7 @@
+# Squirrel's packages: https://github.com/wymp/squirrel
+# Change Suites to "testing" to get new versions about a week before everyone else.
+Types: deb
+URIs: https://wymp.github.io/squirrel/apt/
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/squirrel-archive-keyring.asc

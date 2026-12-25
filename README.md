@@ -37,7 +37,12 @@ Squirrel is written in Go (decision S24). With Go installed, or Docker (the scri
 make check        # gofmt, go vet, tests
 make build        # bin/squirrel-manager, bin/squirrel-helper, bin/squirrel-provision
 make build-arm64  # the same for a Raspberry Pi (linux/arm64)
+make deb          # the squirrel Debian package in dist/ (ARCH=arm64 by default, or ARCH=amd64; needs Docker)
 ```
+
+Releases: a `vX.Y.Z` tag builds the packages and publishes the signed apt repository to GitHub Pages
+([.github/workflows/release.yml](.github/workflows/release.yml)). Maintainers: see
+[docs/maintainers/apt-signing.md](docs/maintainers/apt-signing.md) for the signing keys.
 
 | Path | What |
 |---|---|
@@ -45,6 +50,8 @@ make build-arm64  # the same for a Raspberry Pi (linux/arm64)
 | `cmd/squirrel-helper` | The only part that runs as root: a narrow set of privileged operations (S13) |
 | `cmd/squirrel-provision` | Gives a unit its identity before first boot and prints its card (S25) |
 | `internal/` | Packages shared by the commands |
+| `packaging/` | The Debian packages: `squirrel` (binaries, systemd units) and `squirrel-archive-keyring` |
+| `scripts/` | `install.sh` (install on an existing Pi OS), `apt-repo`, `apt-key-ceremony`, `apt-key-check`, `go` |
 
 ## Origin
 

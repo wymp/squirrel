@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Assembles a signed apt repository from .deb files (decision S27).
+#
+# Usage: scripts/apt-repo OUT SUITE=DEBDIR [SUITE=DEBDIR ...]
+#   e.g. scripts/apt-repo site/apt stable=debs/stable testing=debs/testing
+#
+# Every .deb in DEBDIR goes into SUITE. The suites share one pool, so a package in both is stored once. OUT is
+# replaced. Needs apt-ftparchive (apt-utils) and gpg.
+#
+# Environment:
+#   SIGNING_KEY  key ID or fingerprint to sign with (required). Append "!" to force a particular subkey.
+#   GNUPGHOME    the gpg home holding that key (optional)
+set -euo pipefail
+
+die() { echo "apt-repo: $*" >&2; exit 1; }
+
+[ $# -ge 2 ] || die "usage: $0 OUT SUITE=DEBDIR [SUITE=DEBDIR ...]"
+[ -n "${SIGNING_KEY:-}" ] || die "set SIGNING_KEY to the key to sign with"
+command -v apt-ftparchive >/dev/null || die "apt-ftparchive not found (install apt-utils)"
+command -v gpg >/dev/null || die "gpg not found"
+
+out=$1; shift
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/repo/pool/main"
+
+suites=()
+for arg in "$@"; do
+  suite="${arg%%=*}"; dir="${arg#*=}"
+  [[ "$suite" =~ ^[a-z][a-z0-9-]*$ ]] || die "bad suite name: $suite"
+  [ -d "$dir" ] || die "no such directory: $dir"
+  suites+=("$suite")
+  mkdir -p "$tmp/suites/$suite"
+  shopt -s nullglob
+  debs=("$dir"/*.deb)
+  shopt -u nullglob
+  [ ${#debs[@]} -gt 0 ] || die "no .deb files in $dir"
+  for deb in "${debs[@]}"; do
+    pkg="$(dpkg-deb --field "$deb" Package)"
+    case "$pkg" in lib*) prefix="${pkg:0:4}" ;; *) prefix="${pkg:0:1}" ;; esac
+    rel="pool/main/$prefix/$pkg/$(basename "$deb")"
+    mkdir -p "$tmp/repo/$(dirname "$rel")" "$tmp/suites/$suite/$(dirname "$rel")"
+    if [ -e "$tmp/repo/$rel" ]; then
+      cmp -s "$deb" "$tmp/repo/$rel" || die "two different files named $(basename "$deb")"
+    else
+      cp "$deb" "$tmp/repo/$rel"
+    fi
+    ln -f "$tmp/repo/$rel" "$tmp/suites/$suite/$rel"
+  done
+done
+
+for suite in "${suites[@]}"; do
+  # The architectures this suite has binaries for; "all" packages are listed under each of them.
+  mapfile -t archs < <(find "$tmp/suites/$suite/pool" -name '*.deb' -exec dpkg-deb --field {} Architecture \; | sort -u | grep -vx all || true)
+  [ ${#archs[@]} -gt 0 ] || archs=(arm64 amd64)
+  dists="$tmp/repo/dists/$suite"
+  for arch in "${archs[@]}"; do
+    mkdir -p "$dists/main/binary-$arch"
+    (cd "$tmp/suites/$suite" && apt-ftparchive --arch "$arch" packages pool) > "$dists/main/binary-$arch/Packages"
+    gzip -9n --keep "$dists/main/binary-$arch/Packages"
+  done
+  (cd "$dists" && apt-ftparchive \
+    -o APT::FTPArchive::Release::Origin=squirrel \
+    -o APT::FTPArchive::Release::Label=squirrel \
+    -o APT::FTPArchive::Release::Suite="$suite" \
+    -o APT::FTPArchive::Release::Codename="$suite" \
+    -o APT::FTPArchive::Release::Architectures="${archs[*]}" \
+    -o APT::FTPArchive::Release::Components=main \
+    -o APT::FTPArchive::Release::Description="Squirrel packages ($suite)" \
+    -o APT::FTPArchive::Release::Acquire-By-Hash=no \
+    release .) > "$tmp/Release"
+  mv "$tmp/Release" "$dists/Release"
+  gpg --batch --yes --local-user "$SIGNING_KEY" --digest-algo SHA512 --clearsign --output "$dists/InRelease" "$dists/Release"
+  gpg --batch --yes --local-user "$SIGNING_KEY" --digest-algo SHA512 --armor --detach-sign --output "$dists/Release.gpg" "$dists/Release"
+done
+
+rm -rf "$out"
+mkdir -p "$(dirname "$out")"
+mv "$tmp/repo" "$out"
+echo "apt-repo: wrote $out (suites: ${suites[*]})"

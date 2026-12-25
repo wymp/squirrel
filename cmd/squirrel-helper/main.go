@@ -57,7 +57,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(*public, append(data, '\n'), 0o644); err != nil {
+		// World-readable on purpose: the unprivileged manager reads it, and it holds no secrets. The service runs
+		// with UMask=0077, so the mode must be set explicitly.
+		if err := provision.WriteFileAtomic(*public, append(data, '\n'), 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("unit %s: identity %s\n", b.UnitID, src)

@@ -1,0 +1,19 @@
+# Weekly: fail (and so email the maintainers) 60 days before the apt repository's signing keys need renewing (S27).
+name: Signing keys
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  push:
+    paths: ["packaging/keyring/keys/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: scripts/apt-key-check 60

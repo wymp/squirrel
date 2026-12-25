@@ -1,0 +1,2 @@
+# The unprivileged user the squirrel manager runs as (S13).
+u squirrel - "Squirrel manager" /var/lib/squirrel/manager /usr/sbin/nologin

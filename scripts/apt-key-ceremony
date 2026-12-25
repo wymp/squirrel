@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Creates and maintains the keys that sign squirrel's apt repository (decision S27). Run by the maintainer on a
+# trusted machine; the guide is docs/maintainers/apt-signing.md.
+#
+# Usage: scripts/apt-key-ceremony KEYDIR COMMAND
+#   KEYDIR    the offline key directory (a gpg home), ideally on removable media kept somewhere safe
+#   init      create the master key (certify only, 10 years) and a signing subkey (1 year)
+#   renew     extend the current signing subkey by a year
+#   rotate    add a new signing subkey (1 year); the old one stays valid until it expires
+#   publish   re-export the public key and CI material (after revoking a subkey by hand, say)
+#   status    show the keys and when they expire
+#
+# init, renew, rotate and publish write the public key to packaging/keyring/keys/<FINGERPRINT>.asc (commit it and publish a
+# new keyring package), and the CI signing material to KEYDIR/ci/ (copy it into the repository's secrets, then
+# delete the copy there).
+#
+# gpg asks for the passphrase. For tests only: SQUIRREL_CEREMONY_PASSPHRASE supplies it non-interactively.
+set -euo pipefail
+
+die() { echo "apt-key-ceremony: $*" >&2; exit 1; }
+
+[ $# -eq 2 ] || die "usage: $0 KEYDIR init|renew|rotate|publish|status"
+keydir=$1; cmd=$2
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+uid="Squirrel archive signing key <https://github.com/wymp/squirrel>"
+
+export GNUPGHOME="$keydir"
+gpgx() {
+  if [ -n "${SQUIRREL_CEREMONY_PASSPHRASE:-}" ]; then
+    gpg --batch --pinentry-mode loopback --passphrase "$SQUIRREL_CEREMONY_PASSPHRASE" "$@"
+  else
+    gpg "$@"
+  fi
+}
+
+master_fpr() {
+  gpg --with-colons --list-secret-keys "$uid" 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}'
+}
+
+# The newest signing subkey that hasn't expired or been revoked.
+signing_subkey() {
+  gpg --with-colons --list-keys "$1" | awk -F: '
+    $1=="sub" && $12 ~ /s/ && $2 !~ /[erd]/ { want=1; created=$6; next }
+    $1=="fpr" && want { if (created >= best) { best=created; fpr=$10 }; want=0 }
+    $1!="fpr" { want=0 }
+    END { print fpr }'
+}
+
+publish() {
+  local fpr=$1 sub
+  sub="$(signing_subkey "$fpr")"
+  [ -n "$sub" ] || die "no usable signing subkey"
+  mkdir -p "$repo/packaging/keyring/keys" "$keydir/ci"
+  gpg --armor --export "$fpr" > "$repo/packaging/keyring/keys/$fpr.asc"
+  # Only the signing subkey's secret leaves the offline directory; the master key's secret is exported as a stub.
+  gpgx --armor --export-secret-subkeys "$sub!" > "$keydir/ci/APT_SIGNING_KEY.asc"
+  chmod 600 "$keydir/ci/APT_SIGNING_KEY.asc"
+  cat > "$keydir/ci/README.txt" <<EOF
+Copy these into the repository's Actions secrets (Settings > Secrets and variables > Actions), then delete this
+directory:
+
+  APT_SIGNING_KEY         the contents of APT_SIGNING_KEY.asc
+  APT_SIGNING_PASSPHRASE  the passphrase you chose for the key
+  APT_SIGNING_SUBKEY      $sub
+
+Or with the GitHub CLI:
+
+  gh secret set APT_SIGNING_KEY --repo wymp/squirrel < APT_SIGNING_KEY.asc
+  gh secret set APT_SIGNING_PASSPHRASE --repo wymp/squirrel
+  gh secret set APT_SIGNING_SUBKEY --repo wymp/squirrel --body $sub
+EOF
+  echo
+  echo "Public key:  packaging/keyring/keys/$fpr.asc (commit it; release a new keyring package)"
+  echo "CI secrets:  $keydir/ci/ (see README.txt there)"
+  echo "Signing subkey: $sub"
+}
+
+case "$cmd" in
+  init)
+    [ -z "$(ls -A "$keydir" 2>/dev/null)" ] || die "$keydir isn't empty; init makes a new key directory"
+    mkdir -p "$keydir"; chmod 700 "$keydir"
+    gpgx --quick-generate-key "$uid" ed25519 cert 10y
+    fpr="$(master_fpr)"
+    [ -n "$fpr" ] || die "key creation failed"
+    gpgx --quick-add-key "$fpr" ed25519 sign 1y
+    echo
+    echo "Master key: $fpr"
+    echo "Revocation certificate: $keydir/openpgp-revocs.d/$fpr.rev (print it and store it apart from the key)"
+    publish "$fpr"
+    ;;
+  renew)
+    fpr="$(master_fpr)"; [ -n "$fpr" ] || die "no master key in $keydir"
+    sub="$(signing_subkey "$fpr")"; [ -n "$sub" ] || die "no usable signing subkey; use rotate"
+    gpgx --quick-set-expire "$fpr" 1y "$sub"
+    publish "$fpr"
+    ;;
+  rotate)
+    fpr="$(master_fpr)"; [ -n "$fpr" ] || die "no master key in $keydir"
+    gpgx --quick-add-key "$fpr" ed25519 sign 1y
+    publish "$fpr"
+    ;;
+  publish)
+    fpr="$(master_fpr)"; [ -n "$fpr" ] || die "no master key in $keydir"
+    publish "$fpr"
+    ;;
+  status)
+    gpg --list-keys --list-options show-unusable-subkeys "$uid"
+    ;;
+  *)
+    die "unknown command $cmd"
+    ;;
+esac

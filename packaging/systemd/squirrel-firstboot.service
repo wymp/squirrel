@@ -1,0 +1,16 @@
+[Unit]
+Description=Squirrel: give this unit its identity (import the provisioning bundle, or make one)
+Documentation=https://github.com/wymp/squirrel
+DefaultDependencies=no
+After=local-fs.target
+Before=squirrel-manager.service
+RequiresMountsFor=/var/lib/squirrel
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/squirrel-helper firstboot --boot /boot/firmware --state /var/lib/squirrel/identity --public /var/lib/squirrel/unit.json
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

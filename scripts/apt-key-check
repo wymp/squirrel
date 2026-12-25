@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Fails if the repository's signing keys need attention within DAYS (default 60): no signing subkey valid that long,
+# or a master key expiring (decision S27). Run weekly by CI, so a failure email arrives well before units would stop
+# accepting updates. Renew with scripts/apt-key-ceremony (docs/maintainers/apt-signing.md).
+set -euo pipefail
+days="${1:-60}"
+keys="$(cd "$(dirname "$0")/.." && pwd)/packaging/keyring/keys"
+shopt -s nullglob
+files=("$keys"/*.asc)
+if [ ${#files[@]} -eq 0 ]; then
+  echo "apt-key-check: no keys yet (the key ceremony hasn't run); nothing to check"
+  exit 0
+fi
+now=$(date -u +%s)
+deadline=$(( now + days * 86400 ))
+cat "${files[@]}" | gpg --batch --with-colons --show-keys 2>/dev/null | awk -F: -v now="$now" -v deadline="$deadline" -v days="$days" '
+  function when(t) { return t == "" ? "never" : "in " int((t - now) / 86400) " days" }
+  $1=="pub" { if ($2 !~ /[rd]/) { if ($7 != "" && $7 < deadline) { printf "master key %s expires %s\n", $5, when($7); bad=1 } } }
+  $1=="sub" && $12 ~ /s/ && $2 !~ /[erd]/ { n++; if ($7 == "" || $7 >= deadline) ok=1; else printf "signing subkey %s expires %s\n", $5, when($7) }
+  END {
+    if (!ok) { printf "no signing subkey is valid for the next %d days: renew or rotate it\n", days; bad=1 }
+    exit bad
+  }' && echo "apt-key-check: keys are good for at least $days days"

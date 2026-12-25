@@ -1,0 +1,4 @@
+# Squirrel's state. The identity directory holds the unit key: root only (S25).
+d /var/lib/squirrel           0755 root     root     -
+d /var/lib/squirrel/identity  0700 root     root     -
+d /var/lib/squirrel/manager   0700 squirrel squirrel -

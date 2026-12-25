@@ -26,10 +26,11 @@ const (
 	BundleFile = "squirrel-provision.json"
 	// StateFile is the bundle's name in the unit's identity directory (root-only).
 	StateFile = "bundle.json"
-	// CardFile, SetupCodeFile and ReadmeFile are left on the boot partition by a unit that made its own bundle.
-	CardFile      = "squirrel-card.html"
-	SetupCodeFile = "squirrel-setup-code.txt"
-	ReadmeFile    = "squirrel-README.txt"
+	// CardFile, CardTextFile (the same card as plain text) and ReadmeFile are left on the boot partition by a unit that
+	// made its own bundle.
+	CardFile     = "squirrel-card.html"
+	CardTextFile = "squirrel-card.txt"
+	ReadmeFile   = "squirrel-README.txt"
 )
 
 // FormatVersion is the bundle format this code writes.
@@ -258,10 +259,10 @@ func FirstBoot(bootDir, stateDir string, now time.Time) (*Bundle, Source, error)
 	return b, SourceGenerated, nil
 }
 
-// RemoveOwnerFiles deletes the card and setup code a self-provisioned unit left on its boot partition, once the
+// RemoveOwnerFiles deletes the card files a self-provisioned unit left on its boot partition, once the
 // owner has confirmed they hold the card.
 func RemoveOwnerFiles(bootDir string) error {
-	for _, name := range []string{CardFile, SetupCodeFile, ReadmeFile} {
+	for _, name := range []string{CardFile, CardTextFile, ReadmeFile} {
 		if err := erase(filepath.Join(bootDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -279,9 +280,9 @@ func writeOwnerFiles(bootDir string, b *Bundle) error {
 		return err
 	}
 	files := map[string][]byte{
-		CardFile:      html,
-		SetupCodeFile: []byte(card.Text(info)),
-		ReadmeFile:    []byte(readme(info)),
+		CardFile:     html,
+		CardTextFile: []byte(card.Text(info)),
+		ReadmeFile:   []byte(readme(info)),
 	}
 	for name, data := range files {
 		if err := writeFileAtomic(filepath.Join(bootDir, name), data, 0o600); err != nil {
@@ -305,7 +306,7 @@ Anyone holding it can read your drives, so keep it safe.
 
 To set the unit up, join the Wi-Fi network %q with the setup code on the card.
 The setup wizard deletes these files once you've confirmed you have the card.
-`, info.UnitID, CardFile, SetupCodeFile, info.UnitID)
+`, info.UnitID, CardFile, CardTextFile, info.UnitID)
 }
 
 func saveState(stateDir string, b *Bundle) error {
@@ -343,6 +344,12 @@ func erase(path string) error {
 		return err
 	}
 	return syncDir(filepath.Dir(path))
+}
+
+// WriteFileAtomic replaces path with data, readable per perm regardless of the process umask. Readers never see a
+// partial file.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomic(path, data, perm)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

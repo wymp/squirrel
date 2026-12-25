@@ -83,7 +83,7 @@ func TestFirstBootGeneratesAndLeavesCard(t *testing.T) {
 	if err != nil || src != SourceGenerated {
 		t.Fatalf("%v %v", src, err)
 	}
-	for _, f := range []string{CardFile, SetupCodeFile, ReadmeFile} {
+	for _, f := range []string{CardFile, CardTextFile, ReadmeFile} {
 		if _, err := os.Stat(filepath.Join(boot, f)); err != nil {
 			t.Errorf("missing %s: %v", f, err)
 		}

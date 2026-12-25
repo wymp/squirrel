@@ -25,3 +25,26 @@ jobs:
         run: go test -race ./...
       - name: build for the Pi (linux/arm64)
         run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: build the Debian package
+        run: make deb ARCH=arm64
+      - name: install it on Debian
+        run: |
+          make deb ARCH=amd64
+          # Without its keyring dependency, which comes from the apt repository; dpkg checks everything else.
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:trixie-slim sh -c '
+            apt-get update -qq && apt-get install -y -qq systemd >/dev/null &&
+            dpkg --force-depends -i /dist/squirrel_*_amd64.deb &&
+            getent passwd squirrel && test -d /var/lib/squirrel/identity &&
+            systemd-analyze verify /usr/lib/systemd/system/squirrel-*.service'
+      - name: shellcheck
+        run: shellcheck scripts/go scripts/apt-repo scripts/apt-key-ceremony scripts/apt-key-check scripts/install.sh packaging/scripts/*.sh
