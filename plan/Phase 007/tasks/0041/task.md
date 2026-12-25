@@ -20,3 +20,8 @@ Implement the tunnel as the spike recommends ([result](<../../../Phase 001/tasks
 in squirrel's Go code, per-target keys from pairing (0040), host-key pinning, fail-closed authentication (no keys
 means no access), immediate revocation, capped backoff and keepalives, and a hub-local listener per target behind
 Caddy.
+- **Prototype (2026-12-25):** `internal/tunnel` implements the core (SSH over WebSocket with `golang.org/x/crypto/ssh`
+  and `github.com/coder/websocket`), with tests for relaying, failing closed with no keys, unknown keys, a wrong
+  host key, immediate revocation and reconnecting. Left: pairing (0040), Caddy routes from the reconciler, the
+  hub-local listener as a Unix socket, metrics, and the Pi 3 throughput measurement.
+
