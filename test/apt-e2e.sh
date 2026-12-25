@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# End-to-end test of installing and updating squirrel from its apt repository (tasks 0067, 0014), in containers:
+#
+#  1. Builds squirrel 0.1.0 and 0.2.0 (amd64) and a keyring package from a throwaway signing key.
+#  2. Serves a signed repository holding 0.1.0, boots Debian trixie with systemd, installs an extra package and edits
+#     a configuration file by hand (the owner's own changes, S22), then runs scripts/install.sh.
+#  3. Checks the services, publishes 0.2.0, runs unattended-upgrade, and checks that 0.2.0 is running and the owner's
+#     changes survived.
+#  4. Re-signs the repository with a stranger's key and checks that apt refuses it.
+#
+# Usage: test/apt-e2e.sh    Needs Docker (privileged containers), gpg, apt-ftparchive (apt-utils).
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
+tmp="$(mktemp -d)"
+net="squirrel-e2e-$$"
+web="$net-web"; unit="$net-unit"
+cleanup() {
+  docker rm -f "$web" "$unit" >/dev/null 2>&1 || true
+  docker network rm "$net" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+step() { printf '\n== %s\n' "$*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+in_unit() { docker exec "$unit" sh -c "$1"; }
+# The output of a command in the unit, or nothing if it fails (so checks read it with <<<, never through a pipe).
+out() { in_unit "$1" 2>/dev/null || true; }
+pkg_field() { out "dpkg-query -W -f '\${$2}' $1"; } # PACKAGE FIELD
+
+step "throwaway signing key"
+export GNUPGHOME="$tmp/gnupg"; mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "squirrel e2e test" ed25519 cert 1d
+fpr="$(gpg --with-colons --list-keys | awk -F: '$1=="fpr"{print $10; exit}')"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-add-key "$fpr" ed25519 sign 1d
+mkdir -p "$tmp/keys"; gpg --armor --export "$fpr" > "$tmp/keys/$fpr.asc"
+
+step "packages"
+rm -rf dist
+make --no-print-directory deb-keyring KEYS_DIR="$tmp/keys" KEYRING_VERSION=2000.01.01 >/dev/null
+mkdir -p "$tmp/v1" "$tmp/v2"
+for v in 0.1.0 0.2.0; do
+  make --no-print-directory deb ARCH=amd64 DEB_VERSION="$v" VERSION="v$v" >/dev/null
+done
+cp dist/squirrel-archive-keyring_*.deb dist/squirrel_0.1.0_amd64.deb "$tmp/v1/"
+cp dist/squirrel-archive-keyring_*.deb dist/squirrel_0.2.0_amd64.deb "$tmp/v2/"
+publish() { # DEBDIR
+  SIGNING_KEY="$fpr" scripts/apt-repo "$tmp/site/apt" stable="$1" >/dev/null
+  cp dist/keyring/squirrel-archive-keyring.asc "$tmp/site/apt/"
+  chmod -R a+rX "$tmp/site"
+}
+publish "$tmp/v1"
+
+step "containers"
+docker build -q -t squirrel-e2e-systemd - >/dev/null <<'EOF'
+FROM debian:trixie-slim
+RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv curl ca-certificates >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+EOF
+docker network create "$net" >/dev/null
+docker run -d --name "$web" --network "$net" --network-alias repo -v "$tmp/site:/site:ro" -w /site \
+  python:3-slim python -m http.server 80 >/dev/null
+docker run -d --name "$unit" --network "$net" --privileged --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock \
+  -v "$repo/scripts/install.sh:/install.sh:ro" squirrel-e2e-systemd >/dev/null
+for _ in $(seq 30); do grep -qE 'running|degraded' <<<"$(out 'systemctl is-system-running')" && break; sleep 1; done
+
+step "the owner's own changes"
+in_unit 'mkdir -p /boot/firmware && apt-get update -qq && apt-get install -y -qq nano >/dev/null 2>&1' || fail "couldn't install the owner's package"
+in_unit 'echo "# the owner was here" >> /etc/nanorc'
+
+step "install"
+in_unit 'SQUIRREL_APT_URL=http://repo/apt/ sh /install.sh' > "$tmp/install.log" 2>&1 || { cat "$tmp/install.log"; fail "the installer failed"; }
+tail -4 "$tmp/install.log"
+grep -qx 0.1.0 <<<"$(pkg_field squirrel Version)" || fail "0.1.0 isn't installed"
+for _ in $(seq 20); do in_unit 'curl -fs 127.0.0.1:8080/healthz' >/dev/null 2>&1 && break; sleep 1; done
+grep -q '"version":"v0.1.0"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" || fail "the manager isn't answering as v0.1.0"
+grep -qx "700 root" <<<"$(out 'stat -c "%a %U" /var/lib/squirrel/identity')" || fail "identity directory permissions"
+in_unit 'test -s /boot/firmware/squirrel-card.html' || fail "no unit card on the boot partition"
+echo "ok: 0.1.0 installed, manager up, unit card written"
+
+step "unattended update to 0.2.0"
+publish "$tmp/v2"
+in_unit 'apt-get update -qq && unattended-upgrade -v' > "$tmp/uu.log" 2>&1 || { cat "$tmp/uu.log"; fail "unattended-upgrade failed"; }
+grep -q "origin=squirrel" "$tmp/uu.log" || { cat "$tmp/uu.log"; fail "squirrel's origin isn't allowed"; }
+grep -qx 0.2.0 <<<"$(pkg_field squirrel Version)" || { cat "$tmp/uu.log"; fail "0.2.0 wasn't installed"; }
+for _ in $(seq 20); do grep -q v0.2.0 <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+grep -q '"version":"v0.2.0"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" || fail "the manager didn't restart as v0.2.0"
+grep -q "the owner was here" <<<"$(out 'tail -1 /etc/nanorc')" || fail "the owner's edit was lost"
+grep -q "install ok installed" <<<"$(pkg_field nano Status)" || fail "the owner's package was removed"
+echo "ok: 0.2.0 installed unattended and running; the owner's package and edit survived"
+
+step "a repository signed by a stranger"
+export GNUPGHOME="$tmp/stranger"; mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "stranger" ed25519 sign 1d
+SIGNING_KEY=stranger scripts/apt-repo "$tmp/site/apt" stable="$tmp/v2" >/dev/null; chmod -R a+rX "$tmp/site"
+in_unit 'apt-get update 2>&1' > "$tmp/stranger.log" || true
+grep -qiE "signature|NO_PUBKEY|Missing key" "$tmp/stranger.log" || { cat "$tmp/stranger.log"; fail "apt accepted a stranger's signature"; }
+echo "ok: refused"
+
+printf '\nPASS\n'

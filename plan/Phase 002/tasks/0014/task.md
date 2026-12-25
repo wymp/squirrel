@@ -1,6 +1,6 @@
 # 0014 - Automatic updates for the OS, the bundled tools and squirrel
 
-**Status:** In progress (steps 3 and 5 built in CI; the unit side waits on hardware and 0012)  
+**Status:** In progress (steps 1, 3 and 5 built; restarts, rollback and alerts wait on 0012 and hardware)  
 **Phase:** Phase 002 - Base image and unit identity  
 **Depends on:** [0067 - Packages, the apt repository, and installing on an existing Raspberry Pi OS](<../0067/task.md>)
 
@@ -37,5 +37,10 @@ rolls back a deliberately broken squirrel release.
   newest that have soaked 7 days (12 hours if `[security]`), or the oldest release until one has.
 - **Step 5:** `scripts/apt-key-check` in `.github/workflows/keys.yml` (weekly) fails 60 days before the signing subkey
   expires; renewal is in [docs/maintainers/apt-signing.md](../../../../docs/maintainers/apt-signing.md).
-- **Left:** the unattended-upgrades drop-in (step 1), restarts (2), rollback (4) and alerts (6), all on the unit.
+- **Step 1:** the `squirrel` package depends on `unattended-upgrades` and ships `/etc/apt/apt.conf.d/52squirrel` (a
+  conffile): daily checks and installs; Debian, Debian updates and security, the Raspberry Pi archive, and
+  `origin=squirrel`; no automatic reboot (the manager owns restarts). It doesn't set `Dpkg::Options`, which would
+  change the owner's own apt runs; unattended-upgrades skips a package that would ask about a changed file.
+  `test/apt-e2e.sh` (in CI) checks that `unattended-upgrade` installs a new squirrel release from a signed repository.
+- **Left:** restarts (step 2), rollback (4) and alerts (6), all on the unit.
   None of the CI path has run for real yet: it needs the signing secrets and a first release.

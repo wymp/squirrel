@@ -51,6 +51,8 @@ package and the edit survive.
   services came up (healthz answered with the unit ID); publishing 0.2.0 and running `apt-get upgrade` moved to it
   and restarted the manager; the extra package, the edit, and an edit to the source entry survived. A repository
   signed by an unknown key was refused. CI signing was simulated with only the exported subkey (master secret absent).
+- **`test/apt-e2e.sh`** repeats that check in CI with a throwaway key, and the update half now runs through
+  `unattended-upgrade` (0014's drop-in), so "done when" holds in containers; only the hardware run is left.
 - **Found and fixed:** `unit.json` was written 0600 under the service's `UMask=0077`, so the manager couldn't read
   it; the helper now sets the mode explicitly. The boot partition's text card was named `squirrel-setup-code.txt`
   but holds the whole card, unit key included; renamed `squirrel-card.txt`.
@@ -64,7 +66,6 @@ package and the edit survive.
 - **Left:**
   - The key ceremony (the author), then enabling Pages and tagging the first release.
   - Service units for the tools come with the tasks that run them (Syncthing: 0029; rest-server: 0039; Caddy: 0026).
-  - The unattended-upgrades origin for this repository, and the install-unattended half of "done when" (0014).
   - A real Raspberry Pi OS Lite run on hardware.
   - Possibly `Valid-Until` on the indexes, with a scheduled re-sign, against replayed old metadata. Today an attacker
     who controls the network can hold a unit at an old version, but can't install anything unsigned.

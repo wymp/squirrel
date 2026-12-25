@@ -21,6 +21,8 @@ depends:
   - systemd
   # Keeps the repository's keys current, so updates keep verifying after a key rotation (S27).
   - squirrel-archive-keyring
+  # Installs updates every day (S23); configured by /etc/apt/apt.conf.d/52squirrel.
+  - unattended-upgrades
 
 contents:
   - src: bin/linux-${ARCH}/squirrel-manager
@@ -37,6 +39,11 @@ contents:
     dst: /usr/lib/sysusers.d/squirrel.conf
   - src: packaging/systemd/squirrel.tmpfiles
     dst: /usr/lib/tmpfiles.d/squirrel.conf
+  - src: packaging/apt/52squirrel
+    dst: /etc/apt/apt.conf.d/52squirrel
+    type: config|noreplace
+    file_info:
+      mode: 0644
   - src: LICENSE
     dst: /usr/share/doc/squirrel/copyright
 

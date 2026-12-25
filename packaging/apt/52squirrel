@@ -1,0 +1,21 @@
+// Squirrel: automatic updates (decision S23). A conffile owned by the squirrel package; to change a setting, override
+// it in a later file (say /etc/apt/apt.conf.d/99local) rather than editing this one.
+
+// Check and install every day.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+
+// Added to Debian's defaults (security updates): Debian's point releases and stable updates, the Raspberry Pi
+// archive (kernel, firmware, Pi tools), and squirrel's own repository. Repositories an owner adds aren't included
+// unless the owner adds them here.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=Debian,codename=${distro_codename},label=Debian";
+	"origin=Debian,codename=${distro_codename}-updates";
+	"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+	"origin=Raspberry Pi Foundation,codename=${distro_codename}";
+	"origin=squirrel";
+};
+
+// Squirrel's manager restarts the unit in its maintenance window, never during a backup or drive move (task 0014).
+Unattended-Upgrade::Automatic-Reboot "false";
