@@ -113,12 +113,18 @@ same reason.
 **History:**
 - 2026-12-23: generalized from "satellite connects out to its hub" to relaying any source.
 
-## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Proposed; spike)
+## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Accepted; CNAME path to verify live)
 
 Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner can forward **any** external port.
 - **DuckDNS** comes first: one token handles both the address updates and the certificate challenge.
 - **Own domain:** the owner adds a CNAME from `_acme-challenge.<host>` to their DuckDNS name. Let's Encrypt follows
-  CNAMEs, so this works without a plugin for each DNS provider.
+  CNAMEs, so this works without a plugin for each DNS provider (Caddy's `dns_challenge_override_domain`).
+- **Address updates:** Caddy's `dynamic_dns` app, with the same DuckDNS token.
+
+**History:**
+- 2026-12-25: Accepted after spike 0006 ([result](<../plan/Phase 001/tasks/0006/RESULT.md>)): a trusted certificate on
+  port 8443 in about 8 seconds, through DuckDNS. The CNAME path validated as configuration only; task 0026 verifies
+  it with a real domain. Chose Caddy's dynamic-DNS app over writing our own updater.
 
 ## S10: Caddy fronts everything; Syncthing's interface is served on the hub's own domain (Proposed; spike)
 

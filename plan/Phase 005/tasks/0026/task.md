@@ -11,3 +11,8 @@ follows the home IP.
 ## Done when
 A new hub set up with a DuckDNS name, and another with an own domain through CNAME delegation, are both reachable over
 HTTPS on non-standard external ports, and renewals work.
+
+## From spike 0006
+Use the spike's findings ([result](<../../../Phase 001/tasks/0006/RESULT.md>)): Caddy's `dynamic_dns` app, alerts on
+failing renewals, the LAN address beside the public one, the CT-log note in the owner docs, and a live test of the
+own-domain CNAME path.

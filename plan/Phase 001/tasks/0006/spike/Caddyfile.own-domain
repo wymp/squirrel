@@ -1,0 +1,17 @@
+# Own domain through CNAME delegation (S09): the owner adds
+#   home.example.com.                   CNAME (or A) -> the unit's public address / DuckDNS name
+#   _acme-challenge.home.example.com.   CNAME        -> {$DUCKDNS_SUB}.duckdns.org.
+# and Caddy answers the DNS-01 challenge through DuckDNS.
+{
+	https_port 8443
+	auto_https disable_redirects
+}
+
+{$OWN_HOST}:8443 {
+	tls {
+		dns duckdns {env.DUCKDNS_TOKEN}
+		dns_challenge_override_domain {$DUCKDNS_SUB}.duckdns.org
+		resolvers 1.1.1.1 8.8.8.8
+	}
+	respond "own domain via DuckDNS delegation" 200
+}
