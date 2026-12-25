@@ -1,6 +1,6 @@
 # 0004 - Spike: relaying a target through the hub
 
-**Status:** Not started  
+**Status:** In progress (design proven and decided, [result](RESULT.md); Pi 3 throughput waits for hardware)  
 **Phase:** Phase 001 - Foundations and spikes
 
 ## Goal

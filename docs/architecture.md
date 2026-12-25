@@ -48,7 +48,7 @@ machines and from another of the owner's hubs.
 | **Syncthing** | File sync | ✓ | – |
 | **restic** | Backups | runs the hub's backups | maintenance: retention, checks, restores |
 | **rest-server** | Serves repositories to sources, append-only, one private repository per source (S20) | – | ✓ |
-| **Tunnel** *(spike)* | A target-only unit connects out to the owner's hub (S08) | server | client, if not reachable otherwise |
+| **Tunnel** (built in) | A target-only unit connects out to the owner's hub over SSH over WebSocket (S08) | server | client, if not reachable otherwise |
 | NetworkManager, dnsmasq | Setup network and captive portal; normal networking | ✓ | ✓ |
 | LUKS, LVM | Encrypted drives pooled into one volume (S26, S28) | ✓ | ✓ |
 | unattended-upgrades | Automatic updates for the OS and every package above (S23) | ✓ | ✓ |
@@ -268,8 +268,9 @@ The backup model (S04–S07, S17, S18, S20):
 - **Storage:** `rest-server --append-only --private-repos` on the target's drive. Each source can reach only its own
   repository (S20), and can add snapshots but not delete or rewrite them. Maintenance doesn't go through rest-server
   (§8).
-- **Connectivity** *(spike)* (S08): see §5. The tunnel is a WebSocket tunnel over the hub's existing HTTPS port, or a
-  VPN (WireGuard), which needs an extra UDP port forwarded at the hub.
+- **Connectivity** (S08): see §5. The tunnel is SSH over WebSocket through the hub's existing HTTPS port, built
+  into squirrel: an SSH key per target from pairing, the hub's host key pinned by the target, revocation closes the
+  session at once. Each target gets a hub-local listener that Caddy proxies at `/targets/<target ID>/`.
 - **Management:**
   - On the target: storage, sources, each source's last backup and repository size, client retention, checks.
   - On a hub: every target it backs up to, which sets go to which target, schedules and bandwidth windows.

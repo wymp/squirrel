@@ -14,3 +14,9 @@ Automatic reconnection, health reporting, per-target credentials, and optional b
 ## Done when
 A target behind a home router with no port forwarding receives the hub's backups and a remote laptop's backups, and
 reconnects after its internet drops.
+
+## From spike 0004
+Implement the tunnel as the spike recommends ([result](<../../../Phase 001/tasks/0004/RESULT.md>)): SSH over WebSocket
+in squirrel's Go code, per-target keys from pairing (0040), host-key pinning, fail-closed authentication (no keys
+means no access), immediate revocation, capped backoff and keepalives, and a hub-local listener per target behind
+Caddy.

@@ -97,7 +97,7 @@ daily, 8 weekly, 24 monthly, yearly forever. Inbox-style sets: everything within
 - 2026-12-25: invariant 1 was "every data drive is the root of its own Syncthing folder"; reworded for pooled drives
   (S28). The rule underneath, never mount a volume inside a folder, is unchanged.
 
-## S08: Sources reach a target directly, or through the owner's hub (Proposed; spike)
+## S08: Sources reach a target directly, or through the owner's hub (Accepted; Pi 3 throughput to measure)
 
 A source reaches a target on the same LAN directly, or at the target's public name if it has one (it is also a hub,
 or its port is forwarded). Otherwise the target keeps an **outbound tunnel** to one of the owner's hubs, over the hub's
@@ -110,8 +110,17 @@ target site (supported, but never required when the owner has a hub).
 *Origin:* the author's off-site Pi already reaches the outside world through an outbound SSH reverse tunnel for the
 same reason.
 
+**Tunnel (resolves O3):** SSH over WebSocket through the hub's HTTPS port, built into squirrel in Go, with an SSH
+key per target made at pairing, the hub's host key pinned by the target, and immediate revocation. Chisel proved the
+design in spike 0004 but isn't used as-is: an empty user list disables its authentication, and revoking a user needs
+a restart.
+
 **History:**
 - 2026-12-23: generalized from "satellite connects out to its hub" to relaying any source.
+- 2026-12-25: Accepted after spike 0004 ([result](<../plan/Phase 001/tasks/0004/RESULT.md>)): backups, restores,
+  private repositories and append-only all work through the relay, and it recovers from network drops on its own.
+  The tunnel is squirrel's own SSH-over-WebSocket code rather than chisel or WireGuard. Pi 3 throughput is still to
+  be measured.
 
 ## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Accepted; CNAME path to verify live)
 
@@ -410,7 +419,6 @@ owners and support than ext4 on LVM).
 | # | Question | Notes | Resolved by |
 |---|---|---|---|
 | O2 | Which image builder? | Less critical since S22: the image is stock Raspberry Pi OS plus squirrel's packages. `rpi-image-gen` (official, newer), `pi-gen`, or a stock image plus a first-boot installer | plan task 0003 |
-| O3 | Which tunnel technology for relaying targets? | WebSocket tunnels (chisel, wstunnel) vs WireGuard (S08) | plan task 0004 |
 | O6 | What's the physical recovery trigger? | A file on the boot partition, a USB key with a reset token, or the Pi 5's power button | plan task 0018 |
 | O9 | How long are Pi 3 units supported? | Slow but adequate for backups; no AES instructions, so encryption (S26) costs CPU | plan task 0008 |
 | O10 | Should there be a client helper for restic sources? | Plain restic plus an environment file works everywhere (S18). A small helper (install, schedule, report to the target) would be friendlier | plan task 0062 |

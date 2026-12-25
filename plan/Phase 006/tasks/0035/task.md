@@ -12,3 +12,7 @@
 
 ## Done when
 A week of scheduled runs on a test hub completes with history visible in the dashboard.
+
+## From spike 0004
+restic retries a failing backend for minutes. Check that a target is reachable before each run, bound each run's
+time, and report "target unreachable" rather than hanging ([result](<../../../Phase 001/tasks/0004/RESULT.md>)).

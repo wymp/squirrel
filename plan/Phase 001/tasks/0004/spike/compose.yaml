@@ -1,0 +1,51 @@
+# Spike 0004. "wan" is the internet; "targetlan" is the target's home network, unreachable from the hub except
+# through the tunnel the target opens.
+networks:
+  wan:
+  targetlan:
+    internal: true
+
+volumes:
+  caddy-data:
+  target-data:
+
+services:
+  hub-caddy:
+    image: caddy:2
+    networks:
+      wan:
+        aliases: [hub.test]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data"]
+
+  chisel-server:
+    image: jpillora/chisel:latest
+    networks: [wan]
+    command: ["server", "--port", "8080", "--reverse", "--authfile", "/auth/users.json", "--keyfile", "/auth/server.key", "--keepalive", "25s"]
+    volumes: ["./auth:/auth:ro"]
+
+  target-rest:
+    image: restic/rest-server:latest
+    networks: [targetlan]
+    environment:
+      OPTIONS: "--append-only --private-repos --htpasswd-file /auth/htpasswd"
+    volumes: ["target-data:/data", "./auth:/auth:ro"]
+
+  target-tunnel:
+    image: jpillora/chisel:latest
+    networks: [wan, targetlan]
+    command: ["client", "--auth", "${T1_AUTH}", "--fingerprint", "${CHISEL_FP}", "--tls-ca", "/ca/root.crt", "--keepalive", "25s",
+              "--max-retry-interval", "30s", "https://hub.test/tunnel/", "R:0.0.0.0:9001:target-rest:8000"]
+    volumes: ["caddy-data:/caddy:ro", "./ca:/ca:ro"]
+    depends_on: [hub-caddy, chisel-server]
+
+  remote-client:   # a restic client somewhere on the internet
+    image: restic/restic:latest
+    networks: [wan]
+    entrypoint: ["sleep", "infinity"]
+    volumes: ["./ca:/ca:ro", "./data:/backup:ro"]
+
+  lan-client:      # the same, on the target's LAN, for a direct comparison
+    image: restic/restic:latest
+    networks: [targetlan]
+    entrypoint: ["sleep", "infinity"]
+    volumes: ["./data:/backup:ro"]

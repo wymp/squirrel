@@ -1,0 +1,4 @@
+auth/
+ca/
+data/
+.env

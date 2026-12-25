@@ -1,0 +1,16 @@
+# Spike 0004: the hub's Caddy. /tunnel/ is chisel's WebSocket endpoint; /targets/t1/ relays to target t1's tunnel.
+{
+	local_certs
+	skip_install_trust
+}
+
+hub.test {
+	tls internal
+	handle_path /tunnel/* {
+		reverse_proxy chisel-server:8080
+	}
+	handle_path /targets/t1/* {
+		reverse_proxy chisel-server:9001
+	}
+	respond "hub" 404
+}
