@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Runs the Go toolchain: the local `go` if installed, otherwise Docker's golang image.
+# Usage: scripts/go <go arguments>   e.g. scripts/go test ./...
+set -euo pipefail
+GO_IMAGE="${GO_IMAGE:-golang:1.27}"
+if command -v go >/dev/null 2>&1; then
+  exec go "$@"
+fi
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/squirrel-go"
+mkdir -p "$cache/build" "$cache/mod"
+exec docker run --rm -i \
+  --user "$(id -u):$(id -g)" \
+  -v "$repo:/src" -w /src \
+  -v "$cache:/cache" \
+  -e HOME=/tmp -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod \
+  -e GOOS -e GOARCH -e CGO_ENABLED -e GOFLAGS \
+  "$GO_IMAGE" go "$@"

@@ -1,6 +1,6 @@
 # 0001 - Initialize the repository
 
-**Status:** In progress  
+**Status:** Done  
 **Phase:** Phase 001 - Foundations and spikes
 
 ## Goal
@@ -16,3 +16,9 @@ Make the repo a real project: version control, a license, a layout, and CI that 
 
 ## Done when
 The repo is under git with a license, and CI runs on every push.
+
+## Result (2026-12-25)
+- Layout as above, minus `packaging/` and `image/`, which arrive with their tasks (0067, 0009).
+- `make check` (gofmt, vet, tests) and `make build` / `make build-arm64`; `scripts/go` runs Docker's `golang:1.27`
+  image when Go isn't installed.
+- CI: `.github/workflows/ci.yml` (gofmt, vet, staticcheck, race tests, a linux/arm64 build) on every push.

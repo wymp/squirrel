@@ -20,3 +20,7 @@
 
 # Dependencies
 node_modules/
+
+# Local build output and caches
+/bin/
+/.cache/

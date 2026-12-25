@@ -17,7 +17,8 @@ computers and phones, and backed up across locations. No subscription, and no th
 
 ## Status
 
-**Design stage; nothing is built yet.** The scripts in `scripts/` are early sketches.
+**Early development.** The design is settled enough to build on; the first code is the unit identity and
+provisioning tool (`squirrel-provision`). Nothing is ready to install yet.
 
 | Read | For |
 |---|---|
@@ -27,6 +28,23 @@ computers and phones, and backed up across locations. No subscription, and no th
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and why, plus the questions still open |
 | [plan/](plan/README.md) | The implementation plan: phases and tasks, with a [checklist](plan/task-summary.md) |
 | [docs/history/original-notes.md](docs/history/original-notes.md) | The original 2023–24 notes this grew from |
+
+## Development
+
+Squirrel is written in Go (decision S24). With Go installed, or Docker (the scripts fall back to the `golang` image):
+
+```sh
+make check        # gofmt, go vet, tests
+make build        # bin/squirrel-manager, bin/squirrel-helper, bin/squirrel-provision
+make build-arm64  # the same for a Raspberry Pi (linux/arm64)
+```
+
+| Path | What |
+|---|---|
+| `cmd/squirrel-manager` | The unprivileged service: wizard, dashboard, API, reconcilers (S13) |
+| `cmd/squirrel-helper` | The only part that runs as root: a narrow set of privileged operations (S13) |
+| `cmd/squirrel-provision` | Gives a unit its identity before first boot and prints its card (S25) |
+| `internal/` | Packages shared by the commands |
 
 ## Origin
 

@@ -4,7 +4,7 @@ Top-level tasks only, in rough execution order. Check a box when the task's stat
 
 ## Phase 001 - Foundations and spikes
 
-* [ ] [0001 - Initialize the repository](<./Phase 001/tasks/0001/task.md>)
+* [x] [0001 - Initialize the repository](<./Phase 001/tasks/0001/task.md>)
 * [ ] [0002 - Spike: setup network and captive portal](<./Phase 001/tasks/0002/task.md>)
 * [ ] [0003 - Spike: choose the image builder](<./Phase 001/tasks/0003/task.md>)
 * [ ] [0004 - Spike: relaying a target through the hub](<./Phase 001/tasks/0004/task.md>)

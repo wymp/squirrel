@@ -1,6 +1,6 @@
 # 0007 - Manager project skeleton and a Pi 3 memory check
 
-**Status:** Not started  
+**Status:** In progress (skeleton done; the Pi 3 measurement waits for hardware)  
 **Phase:** Phase 001 - Foundations and spikes
 
 ## Goal
@@ -14,3 +14,9 @@ supported unit.
 
 ## Done when
 The skeleton builds and tests in CI, and the Pi 3 measurement is recorded here (expected: tens of megabytes).
+
+## Progress (2026-12-25)
+- `cmd/squirrel-manager`: HTTP server with `GET /healthz` (version and each reconciler's latest result) and the
+  reconciler runner from `internal/reconcile` (runs at start, on trigger and on an interval; isolates failures and
+  panics). Builds for linux/arm64 as a ~6 MB static binary.
+- Left: measure memory and start-up on a Pi 3 alongside Syncthing and a restic backup.

@@ -298,13 +298,14 @@ and in the encrypted configuration backup. Repository passwords are created late
 - **Writes the bundle to the boot partition** of a freshly flashed SD card (FAT, writable from any computer; the unit
   doesn't need to boot). On first boot the unit moves the bundle into root-only storage and erases it from the boot
   partition.
-- **Produces the unit card,** as a PDF for home printers and a label-printer layout for production. The outside
+- **Produces the unit card,** as a self-contained printable HTML page (any browser prints it, or saves it as a PDF)
+  plus plain text, and later a label-printer layout for production. The outside
   shows the unit ID, the setup code, a QR code that joins the setup network, and the Syncthing device ID. The inside
   holds the unit key: "keep this: it unlocks your drive and restores this unit".
 - **Factory:** flash, provision, print, pack, in a loop. No unit boots on the bench for its identity, and the station
   keeps no secrets: at most a public record of unit IDs and Syncthing device IDs for support.
 - **Self-built:** run it against the flashed card. A unit that boots without a bundle generates one itself and writes
-  the card (PDF) and a plain-text setup code to the boot partition, readable from any computer (resolves O5).
+  the card (HTML) and a plain-text setup code to the boot partition, readable from any computer (resolves O5).
   Installed onto an existing Raspberry Pi OS (S22), the installer prints the setup code and the wizard is on the LAN.
 - **The wizard checks the owner has the card** (asks for the unit key's last characters) before encrypting a drive
   with a key derived from it.

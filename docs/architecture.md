@@ -73,18 +73,18 @@ Images never ship with shared identities. Each unit's identity is a **provisioni
 | Drive-encryption key (S26) | derived | the SD card, for unattended unlock |
 | Admin recovery token | derived | used by the physical recovery trigger (§10) |
 | Configuration-backup key | derived | encrypts the unit's configuration backup on other units (§11) |
-| **Syncthing identity** | random | the unit; its device ID (public) on the card; the private key in the encrypted configuration backup |
+| **Syncthing identity** (Ed25519, as Syncthing v2 makes them) | random | the unit; its device ID (public) on the card; the private key in the encrypted configuration backup |
 | SSH host keys, internal API keys | random | the unit |
 
 **`squirrel-provision`** makes the bundle on any computer and writes it to the boot partition of a freshly flashed SD
-card, with the **unit card** (PDF, or a label-printer layout): unit ID, setup code, a QR code that joins the setup
+card, with the **unit card** (a printable HTML page and plain text; later a label-printer layout): unit ID, setup code, a QR code that joins the setup
 network, the Syncthing device ID, and, inside, the unit key. A factory provisions in a loop (flash, provision, print,
 pack) without booting units, and keeps no secrets.
 
 On first boot, each unit:
 
 - moves the bundle from the boot partition into root-only storage, and erases it there. **If there is no bundle**
-  (a self-builder who skipped provisioning), it generates one and writes the card (PDF) and the setup code (plain
+  (a self-builder who skipped provisioning), it generates one and writes the card (HTML) and the setup code (plain
   text) to the boot partition, readable from any computer;
 - sets its hostname from the unit ID and regenerates SSH host keys;
 - enters **setup mode**. (Installed onto an existing Raspberry Pi OS instead, the installer prints the setup code and
