@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/helper"
+	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/version"
 )
@@ -26,9 +27,10 @@ import (
 const usage = `squirrel-helper performs squirrel's privileged operations.
 
 Usage:
-  squirrel-helper firstboot [--boot /boot/firmware] [--state /var/lib/squirrel/identity] [--public /var/lib/squirrel/unit.json]
+  squirrel-helper firstboot [--boot /boot/firmware] [--state /var/lib/squirrel/identity] [--public /var/lib/squirrel/unit.json] [--hostname=false]
         Give the unit its identity: import the provisioning bundle from the boot partition, or make one and leave
-        the unit's card there; publish the unit's public facts for the manager. Safe to run on every boot.
+        the unit's card there; publish the unit's public facts for the manager; name the system after the unit if
+        it still has a stock name (raspberrypi). Safe to run on every boot.
   squirrel-helper serve [--socket /run/squirrel/helper.sock] [--manager-user squirrel] [--boot /boot/firmware]
         Answer the manager's requests. Uses the socket systemd passes (squirrel-helper.socket) if there is one.
         Only root and the manager's user may connect; every request goes to the audit log (the journal).
@@ -55,6 +57,7 @@ func run(args []string) error {
 		boot := fs.String("boot", "/boot/firmware", "the boot partition")
 		state := fs.String("state", "/var/lib/squirrel/identity", "the root-only identity directory")
 		public := fs.String("public", "/var/lib/squirrel/unit.json", "where to publish the unit's public facts for the manager")
+		rename := fs.Bool("hostname", true, "name the system after the unit ID, if it still has a stock name")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -76,6 +79,20 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Printf("unit %s: identity %s\n", b.UnitID, src)
+		if *rename {
+			changed, err := hostname.Apply(hostname.System{
+				Root:        "/",
+				Current:     os.Hostname,
+				SetHostname: func(n string) error { return syscall.Sethostname([]byte(n)) },
+			}, string(b.UnitID))
+			if err != nil {
+				// The identity matters more than the name: report it, and carry on.
+				fmt.Fprintf(os.Stderr, "squirrel-helper: warning: %v\n", err)
+			}
+			if changed {
+				fmt.Printf("unit %s: hostname set; reachable as %s.local\n", b.UnitID, b.UnitID)
+			}
+		}
 		return nil
 	case "serve":
 		return serve(args[1:])

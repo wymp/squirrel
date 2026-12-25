@@ -3,7 +3,8 @@ Description=Squirrel: give this unit its identity (import the provisioning bundl
 Documentation=https://github.com/wymp/squirrel
 DefaultDependencies=no
 After=local-fs.target
-Before=squirrel-manager.service
+# Before avahi, so the unit announces its own name (squirrel-xxxxxxxx.local) from the start.
+Before=squirrel-manager.service avahi-daemon.service network-pre.target
 RequiresMountsFor=/var/lib/squirrel
 
 [Service]
