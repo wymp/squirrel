@@ -1,0 +1,356 @@
+# Architecture (proposed)
+
+How squirrel is meant to work. Everything here is a **proposal** until the plan's Phase 001 spikes confirm it; items
+marked *(spike)* depend on a specific one. Decisions are cited as **S01**, **S02**… from
+[decisions.md](decisions.md).
+
+Every unit can be a **sync hub**, a **backup target**, or **both** (S01). A typical owner has a hub+target at home
+and a target-only unit somewhere else:
+
+```
+                                 ┌─ HUB + TARGET ───────────────────┐
+laptops, phones ── Syncthing ──► │ Caddy :443 → dashboard,          │
+                                 │   Syncthing GUI, rest-server     │
+browser ── HTTPS (any port) ───► │ hub: Syncthing (complete copy),  │
+                                 │   runs the hub's backups         │
+restic clients ── HTTPS ───────► │ target: one repository per source│
+ (laptops, servers)              └──────────────────────────────────┘
+                                                  ▲
+                                                  │  tunnel opened outbound by the target-only unit;
+                                                  │  the hub's backups, and relayed clients, reach it this way
+                                 ┌─ TARGET ─────────────────────────┐
+                                 │ rest-server (append-only)        │
+                                 │ one repository per source        │
+                                 │ prunes and checks locally        │
+                                 └──────────────────────────────────┘
+```
+
+---
+
+## 1. Capabilities and software
+
+One image for every unit (S01), 64-bit Raspberry Pi OS Lite. In setup, the owner turns on **at least one** of two
+capabilities, and can change them later:
+
+| Capability | What it does |
+|---|---|
+| **Sync hub** | Holds a complete copy of the owner's Syncthing folders (S02), serves the dashboard publicly, and runs the backups of those folders to backup targets (its own, if it is also one) |
+| **Backup target** | Stores backups for the owner's **sources** (S04, S17, S18): their hubs, and any computer running restic. Holds each repository's password, and runs retention and integrity checks itself |
+
+A unit with both is a hub that keeps a versioned backup of itself, and can also take backups from the owner's other
+machines and from another of the owner's hubs.
+
+| Component | Role | Sync hub | Backup target |
+|---|---|---|---|
+| **squirrel manager** | Web UI (setup wizard and dashboard), API, reconcilers, schedulers | ✓ | ✓ |
+| **squirrel helper** | Small privileged service: the only part that runs as root (S13) | ✓ | ✓ |
+| **Caddy** | HTTPS reverse proxy with automatic certificates (S10) | ✓ (public) | ✓ (LAN, or public if also a hub) |
+| **Syncthing** | File sync | ✓ | – |
+| **restic** | Backups | runs the hub's backups | maintenance: retention, checks, restores |
+| **rest-server** | Serves repositories to sources, append-only, one private repository per source (S20) | – | ✓ |
+| **Tunnel** *(spike)* | A target-only unit connects out to the owner's hub (S08) | server | client, if not reachable otherwise |
+| NetworkManager, dnsmasq | Setup network and captive portal; normal networking | ✓ | ✓ |
+| LUKS, LVM | Encrypted drives pooled into one volume (S26, S28) | ✓ | ✓ |
+| unattended-upgrades | Automatic updates for the OS and every package above (S23) | ✓ | ✓ |
+
+The manager and helper are written in Go (S24).
+
+**An open system (S22).** A unit is a stock Raspberry Pi OS Lite install with squirrel's packages added, from
+squirrel's signed apt repository (S27). The ready-made image is exactly that, pre-assembled, and self-builders can
+install the packages onto an existing Raspberry Pi OS instead. Owners can install and run their own software and
+change the system; squirrel manages only what it owns (its packages, services, users, `/etc/squirrel/`,
+`/var/lib/squirrel/`, `/srv/squirrel/`, and drop-in files such as its own nftables table), and keeps updating.
+
+## 2. Identity and first boot
+
+Images never ship with shared identities. Each unit's identity is a **provisioning bundle** (S25):
+
+| Item | How it's made | Where it goes |
+|---|---|---|
+| **Unit ID** `squirrel-<8 hex>` (S12) | random | hostname, mDNS (`squirrel-xxxxxxxx.local`), setup network name, the card |
+| **Unit key** (128-bit) | random | the card (inside) only; on the unit, root-only |
+| Setup code | derived from the unit key | the card (outside); setup network passphrase and the wizard's first login |
+| Drive-encryption key (S26) | derived | the SD card, for unattended unlock |
+| Admin recovery token | derived | used by the physical recovery trigger (§10) |
+| Configuration-backup key | derived | encrypts the unit's configuration backup on other units (§11) |
+| **Syncthing identity** | random | the unit; its device ID (public) on the card; the private key in the encrypted configuration backup |
+| SSH host keys, internal API keys | random | the unit |
+
+**`squirrel-provision`** makes the bundle on any computer and writes it to the boot partition of a freshly flashed SD
+card, with the **unit card** (PDF, or a label-printer layout): unit ID, setup code, a QR code that joins the setup
+network, the Syncthing device ID, and, inside, the unit key. A factory provisions in a loop (flash, provision, print,
+pack) without booting units, and keeps no secrets.
+
+On first boot, each unit:
+
+- moves the bundle from the boot partition into root-only storage, and erases it there. **If there is no bundle**
+  (a self-builder who skipped provisioning), it generates one and writes the card (PDF) and the setup code (plain
+  text) to the boot partition, readable from any computer;
+- sets its hostname from the unit ID and regenerates SSH host keys;
+- enters **setup mode**. (Installed onto an existing Raspberry Pi OS instead, the installer prints the setup code and
+  the wizard is reachable on the LAN.)
+
+Before encrypting a drive, the wizard asks for the unit key's last characters, so no drive is encrypted with a key
+the owner doesn't hold. The owner can rotate the unit key later (new card, re-keyed drives and configuration backup,
+same Syncthing identity).
+
+## 3. Configuration: desired state and reconcilers
+
+The unit's whole configuration is **one versioned, schema-checked document** (desired state) stored on the SD card (S11).
+The dashboard and wizard only edit that document. **Reconcilers** (network, storage, capabilities, Syncthing, backups,
+repositories, firewall, certificates, tunnels) each read it and bring the system into line, idempotently. They run on
+every change and on boot.
+
+- A change and its effect are separate: "set Wi-Fi network" updates state; the network reconciler applies it.
+- Re-running a reconciler is always safe. Recovery after a crash or a partial update is "reconcile again".
+- Turning a capability on or off is a configuration change like any other. Turning one off never deletes data without
+  an explicit, separate confirmation.
+- Schema migrations upgrade the document when squirrel updates.
+- The document (minus secrets that never leave the unit) is what gets backed up for unit replacement (§11).
+
+## 4. Modes
+
+| Mode | When | Exposes |
+|---|---|---|
+| **Setup** | Not yet configured, or a recovery trigger is present (§10) | Its own setup Wi-Fi network (WPA2, setup code) with a captive portal that opens the wizard. No other network access |
+| **Running** | Configured, with one or both capabilities | Depends on the capabilities (§5): a hub serves its dashboard publicly; a target-only unit serves its dashboard and rest-server on the LAN, and to the owner's hub through its tunnel |
+
+**Leaving setup mode:** the wizard saves the configuration, the unit restarts and joins the chosen network. If it
+can't (wrong Wi-Fi password, cable unplugged), it **falls back to setup mode** after a timeout and the wizard shows what
+failed. With no screen, this is the only way the owner can find out.
+
+## 5. Networking and access
+
+- **Setup network** *(spike)*: NetworkManager runs an access point named `squirrel-xxxxxxxx`, secured with the setup
+  code. dnsmasq answers every DNS name with the unit's address, so phones show the "sign in to network" page (captive
+  portal) automatically. Access-point mode is used only in setup mode; client mode the rest of the time.
+- **LAN:** the dashboard is always reachable at `https://squirrel-xxxxxxxx.local` (a certificate the unit signs
+  itself on the LAN; a trusted certificate on the public name).
+- **Public HTTPS on a hub** *(spike)* (S09):
+  - **Caddy** obtains Let's Encrypt certificates with the **DNS-01** challenge. Because DNS-01 doesn't need Let's
+    Encrypt to reach the unit, the owner can forward **any** external port to the unit's 443.
+  - **DuckDNS** first: the same token updates the IP address and answers the challenge (caddy-dns/duckdns).
+  - **Own domain** without a plugin per DNS provider: the owner adds a CNAME from `_acme-challenge.<their host>` to
+    their DuckDNS name, plus a CNAME (or A record) for the host. Let's Encrypt follows CNAMEs, so validation goes
+    through DuckDNS. Native DNS-provider plugins can come later.
+  - A built-in **dynamic-DNS updater** keeps the name pointed at the home IP.
+  - A target-only unit can be made public the same way, if its owner forwards a port at its site; it then needs no
+    tunnel.
+- **How sources reach a target** (S08). In order of preference:
+  1. **Same LAN:** directly.
+  2. **The target is public** (it is also a hub, or its port is forwarded): at `https://<its name>/restic/`.
+  3. **Relayed through the owner's hub:** the target keeps an outbound tunnel to one of the owner's hubs, which
+     exposes it at `https://<hub name>/targets/<target ID>/restic/`. The hub's own backups use the same path. No port
+     forwarding at the target's site.
+
+  A target-only owner with no hub and no forwarded port has a LAN-only target.
+- **Firewall:**
+  - Setup mode: only the access point and the wizard.
+  - Sync hub: 443 and Syncthing's 22000 (TCP and UDP).
+  - Backup target only: nothing inbound from the internet; 443 on the LAN.
+  - Both: as a hub; rest-server is reached through Caddy on 443.
+
+  SSH is off unless a power user turns it on (key-only).
+
+## 6. Storage
+
+- **One pool per unit (S28),** however many drives: each drive is LUKS2-encrypted (S26) and is an LVM physical
+  volume in the unit's volume group, which holds one logical volume with one ext4 filesystem, mounted at a fixed
+  semantic path, `/srv/squirrel/data`.
+  ```
+  drive 1 ─ LUKS2 ─ PV ─┐
+  drive 2 ─ LUKS2 ─ PV ─┼─ VG squirrel ─ LV data ─ ext4 ─ /srv/squirrel/data
+  …                     ┘
+  ```
+- The volume carries a **volume marker** (unit ID, volume ID, capabilities), checked before anything uses it.
+- **Mount safety (S07):** Syncthing, every backup job and rest-server declare a hard dependency on the mount
+  (`RequiresMountsFor`), and also check the marker. LVM won't activate the volume with a drive missing, and squirrel
+  never activates it degraded on its own, so a missing drive stops those services and raises an alert. It never
+  looks like an empty folder.
+- **Encryption (S26):** every drive squirrel prepares, whatever the capabilities, since they can change later. The
+  key is derived from the unit key and kept on the SD card, so the unit restarts unattended; any Linux computer opens
+  the drive with the unit key. Adiantum on Pi 3 and 4 (no AES instructions), AES-XTS on Pi 5 (task 0023).
+  Repositories are thus encrypted twice (restic's own encryption can't be turned off): negligible space, some CPU.
+- **Preparing a drive:** encrypt it, create the pool, format ext4 without the root-reserved blocks (pointless on a
+  data-only volume; 5% of the disk otherwise), and run a SMART health check.
+- **Adding a drive:** the owner chooses **more space** (linear; losing any drive then loses the pool, and backups are
+  the protection, which the dashboard says plainly) or **protect against a drive failure** (an LVM RAID1 mirror; the
+  new drive must be at least as big). Both grow online.
+- **Upgrading or replacing a drive:** add the new drive, move the old drive's data onto it online (`pvmove`), then
+  remove the old drive. Folders, sources and devices never notice.
+- **Adopting an existing drive** with data on it (migration, §12): used as it is, unencrypted and outside the pool,
+  with a standing warning. Folders on it that squirrel doesn't manage are left alone and shown as "other data". To
+  bring its data into the pool, the owner adds a new drive, squirrel copies the data onto it (preserving hard links,
+  ACLs and extended attributes), and the old drive can then be wiped and added. Nothing is converted in place.
+- **Never mount a volume inside a Syncthing folder (S07).** Syncthing checks for its `.stfolder` marker only at a
+  folder's root, so a volume mounted *inside* a folder would look like a mass deletion if it went missing. Pooling
+  keeps everything on one volume; an adopted drive is the root of its own folders.
+
+Layout on the drive:
+
+```
+/srv/squirrel/data/
+  .squirrel-volume        marker: unit ID, volume ID, capabilities
+  sync/                   sync hub: default parent for Syncthing folders (each folder has its own .stfolder)
+  restic/<source ID>/     backup target: one repository per source (S20)
+```
+
+## 7. Sync (hub)
+
+- **Syncthing** runs as an unprivileged service user. New folders default to `/srv/squirrel/data/sync/`.
+- **The hub holds a complete copy (S02).** Every folder is shared with the hub in full. Other devices take the
+  folders, or parts of folders, they need (Syncthing ignore patterns). The hub is where everything exists, and where
+  backups are taken.
+- **Folders inside folders.** A Syncthing folder may sit inside another one, as long as the outer folder ignores its
+  path (S07, invariant 6). The hub treats each folder separately, for sync and for backup sets.
+- **Syncthing's interface in the dashboard** *(spike)* (S10):
+  - Syncthing's GUI listens on localhost only.
+  - Caddy serves it at `/syncthing/` on the hub's own domain, behind the dashboard's login. Syncthing's
+    `sessionCookiePath` is set for that subpath, and `insecureAllowFrameLoading` lets it render inside the dashboard.
+  - Caddy injects Syncthing's credentials, so the owner logs in once.
+- **Pairing:** the dashboard shows the hub's device ID with a QR code, and walks the owner through adding a device and
+  sharing folders.
+
+## 8. Backups
+
+The backup model (S04–S07, S17, S18, S20):
+
+- **restic** (content-addressed, deduplicating, encrypted): moving or renaming a file costs no backup space, and
+  deleted files stop costing space once retention expires them.
+- **Sources** write backups to targets:
+  - **Sync hubs** back up their folders, on the hub's schedule: for each backup set, one independent run per target.
+    A hub+target's own target is simply one of them.
+  - **restic clients** (laptops, servers, anything that runs restic) back up on their own schedule, with an access the
+    target issues (§9).
+- **One owner per target (S17).** A target only accepts sources its owner has paired.
+- **One repository per source (S20)**, holding all of that source's backup sets, so deduplication works across them:
+  moving a file between sets costs nothing.
+- **Backup sets (S05)**, for hubs:
+  - By default, **one set per Syncthing folder**, using `.stfolder` as its marker.
+  - Owners can add **path sets** inside a folder with their own retention (for example a phone-camera inbox kept 30
+    days after deletion).
+  - Every path belongs to the most specific set whose path matches it, so exclusions are derived, never maintained by
+    hand.
+  - A restic client's backup is one set, named for the client, unless the owner adds more.
+- **Retention (S06):** always time-based (keep daily/weekly/monthly/yearly, or everything within N days), never "keep
+  the last N", so a run of bad snapshots can't push good history out. Defaults: 14 daily, 8 weekly, 24 monthly,
+  yearly forever. A hub sends each set's policy to every target it backs up to; a client's policy is set on the target.
+- **Guards (S07):** before each run a hub checks the set's marker, and refuses if the set has **shrunk suddenly**
+  compared with its last snapshot (overridable after a person has checked). Failures never produce a snapshot and
+  always alert. A target independently flags a source whose new snapshot is far smaller than its previous one.
+- **Passwords (S04):** each repository's password is created with it, and held by **both** its source (to write) and
+  its target (to prune, check and restore). The owner also gets every password in a printable recovery kit (§10),
+  because a backup that can't be decrypted after losing both units is worthless.
+- **Maintenance on the target:** retention (`restic forget --prune`) and integrity checks (`restic check`, with a
+  rotating subset of the data) run on the target, directly on the drive. Sources can only append (§9).
+- **Restore:** browse snapshots in the dashboard of a hub (for its sets, on any of its targets) or of a target (for
+  any of its sources), and restore files or folders to a separate restore location. Writing over live files requires
+  an explicit choice.
+- **Offline copies:**
+  - A USB drive plugged into any squirrel unit: `restic copy` from a repository, with the same chunking settings, so
+    later copies are incremental.
+  - **From any computer:** the target issues a read access, and the owner copies a repository to a USB drive with
+    plain restic and the recovery-kit password. For owners with no squirrel unit at home.
+
+## 9. Backup targets
+
+- **Pairing a hub:** **Add backup target** on the hub creates a one-time code. The target's wizard (or dashboard)
+  takes the hub's address and the code. They exchange: tunnel credentials if the target needs relaying, and the
+  rest-server account the hub will use. The hub creates its repository on the target and sends its password and each
+  set's retention.
+- **Pairing a restic client:** **Add a computer** on the target (or on the owner's hub, for a relayed target) creates
+  the client's repository and access, and shows a ready-to-use connection: repository URL, rest-server credentials and
+  repository password, as an environment file, plus an example schedule (a systemd timer, cron line or Windows task).
+  Revoking a client disables its access; its repository is kept until the owner deletes it.
+- **Storage:** `rest-server --append-only --private-repos` on the target's drive. Each source can reach only its own
+  repository (S20), and can add snapshots but not delete or rewrite them. Maintenance doesn't go through rest-server
+  (§8).
+- **Connectivity** *(spike)* (S08): see §5. The tunnel is a WebSocket tunnel over the hub's existing HTTPS port, or a
+  VPN (WireGuard), which needs an extra UDP port forwarded at the hub.
+- **Management:**
+  - On the target: storage, sources, each source's last backup and repository size, client retention, checks.
+  - On a hub: every target it backs up to, which sets go to which target, schedules and bandwidth windows.
+- **Seeding** (migration): if a target's drive already holds a copy of a source's data, back that copy up into the
+  source's repository on the target first. The source's first backup then sends mostly metadata instead of
+  everything.
+
+## 10. Security model
+
+- **One admin account** per unit's dashboard (S03 scope): strong password, rate limiting and lockout, CSRF protection.
+- **One owner per target (S17).** A target holds its owner's repository passwords, so it is trusted like the
+  owner's own hub. Hosting another person's backups is out of scope.
+- **Privilege separation (S13):** the manager runs unprivileged. Root-level actions (network, mounts, formatting,
+  services) go through the **helper**: a small, audited set of commands, never arbitrary shell.
+- **Append-only for every source:** a compromised hub or client can't delete history on a target. Deletion happens
+  only through the target's own maintenance.
+- **Recovery with physical access** (O6): a recovery trigger, authenticated by the admin recovery token (S25) (for example a file placed on the SD card's boot
+  partition, or a USB key holding a reset token) puts the unit back into setup mode to reset the admin password.
+  Data is never touched unless explicitly chosen.
+- **The unit card (S25)** holds the unit key, from which the setup code, drive-encryption key, admin recovery token
+  and configuration-backup key derive. Anyone holding the card can unlock the drives, so the owner keeps it safe and
+  can rotate the key.
+- **Recovery kit:** the unit card plus a printable sheet with admin recovery steps and every restic repository
+  password the unit knows.
+- **Exposure:** a hub exposes only Caddy (443) and Syncthing (22000). A target-only unit exposes nothing to the
+  internet unless its owner forwards a port.
+
+## 11. Updates and unit replacement
+
+Everything updates automatically, security updates first (S23):
+
+- **OS:** `unattended-upgrades` installs Debian security and stable updates, and updates from the Raspberry Pi
+  archive (kernel, firmware).
+- **Squirrel, Syncthing, restic, Caddy, rest-server:** packages from squirrel's signed apt repository (S27),
+  `https://wymp.github.io/squirrel/apt/`, installed by the same unattended run. CI repackages upstream releases once
+  tests pass, security releases within a day. An OpenPGP master key kept offline certifies a CI signing subkey, renewed
+  yearly; a `squirrel-archive-keyring` package carries key changes to units through ordinary updates, so keys can't
+  silently expire.
+- **Restarts:** when an update needs one, in a nightly maintenance window (default 04:00 local), never during a
+  backup, restore or drive move. Owners can move the window or turn automatic restarts off.
+- **Alerts** when a unit hasn't checked for updates in 7 days, or updates fail to install.
+- **The owner's own software** from Debian or Raspberry Pi updates the same way (S22).
+- **Image upgrades without data migration:** the data drive and the configuration document are independent of the SD
+  card, so a new image plus a restored configuration brings a unit back.
+- **Configuration backup:** each unit backs its configuration up to the owner's other units (a hub to its targets; a
+  target to the hub it relays through), encrypted with its configuration-backup key (S25). A dead unit is replaced by
+  provisioning a new one with the old unit card, then restoring the configuration, including the Syncthing identity.
+
+## 12. Migrating an existing setup
+
+For people who already run a Syncthing hub and an off-site copy:
+
+- **Adopt the existing drive** without formatting it (unencrypted, outside the pool, §6), or wipe it into the pool
+  and copy the data back from another copy.
+- **Import the existing Syncthing identity** (certificate, key, config), so every paired device keeps working with no
+  re-pairing.
+- **Define backup sets** over the existing folders.
+- **Seed targets** from existing copies (§9).
+
+## 13. Notifications and metrics
+
+- **Notifications (S14).** Events: backup failed or overdue (per source and target), drive missing or failing
+  (SMART) or nearly full, target unreachable, a source that stopped backing up, certificate or DDNS problems, updates
+  applied. They go by email, push notification (ntfy) or webhook, with optional Home Assistant integration (webhook or
+  MQTT).
+- **Metrics (S19).** A Prometheus `/metrics` endpoint, behind a token: system (disk, CPU, memory, temperature), drive
+  health, Syncthing status, and backup metrics (last success per set and target, repository sizes, check results). For
+  owners who run their own monitoring.
+- The dashboard shows a **time-to-full estimate** from the drive's growth rate.
+
+## Hardware
+
+| | Minimum | Recommended |
+|---|---|---|
+| Board | Raspberry Pi 3 B/B+ (USB 2; slower backups) | Raspberry Pi 4 or 5, 2 GB+ |
+| Network | Built-in Wi-Fi | Wired Ethernet for hubs |
+| Drive | One USB-powered 2.5" drive | 2.5" SATA SSD (low power, no SMR, no spin-up surge); more drives pool (S28) |
+
+- **Power:** a Pi shares about 1.2 A across its USB ports, enough for one USB-powered 2.5" drive. A second pooled
+  drive (S28) needs its own supply or a powered USB hub. For more, use a
+  board that powers the Pi and a 2.5" SATA drive from one 5 V ≥4 A supply. Geekworm makes these: the X820 for the
+  Pi 3, the X825 for the Pi 4, both with matching cases that fit drives up to about 10 mm thick. 3.5" drives always
+  need their own 12 V supply (often about 15 W).
+- **SMR:** almost every 2.5" hard drive of 2 TB or more uses shingled recording. It works, but heavy rewrites (big
+  copies, backup pruning) get slow. SSDs avoid it.
+- **Capacity on a hub+target:** roughly 2.1 GB of drive per GB of files (live copy plus its own repository), so a 2 TB
+  drive holds about 830 GB of files, less whatever other sources store there.

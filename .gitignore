@@ -1,0 +1,22 @@
+# OS and editor
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+
+# Secrets: never commit tokens, keys or env files (spike credentials live outside the repo)
+.env
+.env.*
+*.pem
+*.key
+
+# Build output
+/build/
+/dist/
+*.img
+*.img.xz
+*.zip
+
+# Dependencies
+node_modules/
