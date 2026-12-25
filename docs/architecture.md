@@ -204,10 +204,13 @@ Layout on the drive:
 - **Folders inside folders.** A Syncthing folder may sit inside another one, as long as the outer folder ignores its
   path (S07, invariant 6). The hub treats each folder separately, for sync and for backup sets.
 - **Syncthing's interface in the dashboard** *(spike)* (S10):
-  - Syncthing's GUI listens on localhost only.
-  - Caddy serves it at `/syncthing/` on the hub's own domain, behind the dashboard's login. Syncthing's
-    `sessionCookiePath` is set for that subpath, and `insecureAllowFrameLoading` lets it render inside the dashboard.
-  - Caddy injects Syncthing's credentials, so the owner logs in once.
+  - Syncthing's GUI listens on localhost only, with an unused random password.
+  - Caddy serves it at `/syncthing/` on the hub's own domain, behind the dashboard's login (`forward_auth`). On the
+    dashboard's origin it renders inside the dashboard with Syncthing's default framing protection.
+  - Caddy injects Syncthing's API key, so the owner logs in once. The dashboard supplies the CSRF protection that
+    API-key requests skip: a `SameSite=Strict` session cookie, and refusing cross-site unsafe requests.
+  - Squirrel answers Syncthing's first-run questions (usage reporting off unless the owner opts in) and turns off its
+    self-upgrade (apt updates it).
 - **Pairing:** the dashboard shows the hub's device ID with a QR code, and walks the owner through adding a device and
   sharing folders.
 

@@ -8,7 +8,7 @@ Top-level tasks only, in rough execution order. Check a box when the task's stat
 * [ ] [0002 - Spike: setup network and captive portal](<./Phase 001/tasks/0002/task.md>)
 * [ ] [0003 - Spike: choose the image builder](<./Phase 001/tasks/0003/task.md>)
 * [ ] [0004 - Spike: relaying a target through the hub](<./Phase 001/tasks/0004/task.md>)
-* [ ] [0005 - Spike: Syncthing's interface inside the dashboard](<./Phase 001/tasks/0005/task.md>)
+* [x] [0005 - Spike: Syncthing's interface inside the dashboard](<./Phase 001/tasks/0005/task.md>)
 * [x] [0006 - Spike: public HTTPS on any port](<./Phase 001/tasks/0006/task.md>)
 * [ ] [0007 - Manager project skeleton and a Pi 3 memory check](<./Phase 001/tasks/0007/task.md>)
 * [ ] [0008 - Define the hardware support matrix and reference builds](<./Phase 001/tasks/0008/task.md>)

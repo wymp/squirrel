@@ -13,3 +13,9 @@
 
 ## Done when
 Clicking **Syncthing** in the dashboard opens Syncthing's interface with no second login.
+
+## From spike 0005
+Implement the spike's configuration ([result](<../../../Phase 001/tasks/0005/RESULT.md>)): `forward_auth` to the
+dashboard, the API key injected by Caddy, the dashboard's CSRF guard, an unused random GUI password, usage
+reporting and self-upgrade settled by the reconciler, and a route for the support-bundle link.
+

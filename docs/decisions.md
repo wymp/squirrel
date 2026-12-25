@@ -126,12 +126,22 @@ Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner
   port 8443 in about 8 seconds, through DuckDNS. The CNAME path validated as configuration only; task 0026 verifies
   it with a real domain. Chose Caddy's dynamic-DNS app over writing our own updater.
 
-## S10: Caddy fronts everything; Syncthing's interface is served on the hub's own domain (Proposed; spike)
+## S10: Caddy fronts everything; Syncthing's interface is served on the hub's own domain (Accepted)
 
 - Caddy is the only thing listening publicly on the hub.
-- Syncthing's GUI is proxied at `/syncthing/` on the hub's own domain, behind the dashboard's login. Syncthing's
-  `sessionCookiePath` and `insecureAllowFrameLoading` options let it work at that path inside the dashboard.
-- Caddy injects Syncthing's credentials, so there's one login.
+- Syncthing's GUI is proxied at `/syncthing/` on the hub's own domain, behind the dashboard's login (Caddy's
+  `forward_auth`). Being on the dashboard's origin, it renders inside the dashboard with Syncthing's default
+  `X-Frame-Options: SAMEORIGIN`; `insecureAllowFrameLoading` stays off.
+- Caddy injects Syncthing's API key, so there's one login. Syncthing keeps an unused random GUI password and listens
+  on localhost only.
+- API-key requests skip Syncthing's CSRF checks, so the dashboard provides them: a `SameSite=Strict` session cookie,
+  and refusing cross-site unsafe methods in its auth check.
+
+**History:**
+- 2026-12-25: Accepted after spike 0005 ([result](<../plan/Phase 001/tasks/0005/RESULT.md>)). Was "Syncthing's
+  `sessionCookiePath` and `insecureAllowFrameLoading` options let it work inside the dashboard; Caddy injects
+  Syncthing's credentials". Neither option is needed: the API key avoids Syncthing's sessions, and same-origin
+  framing works by default.
 
 ## S11: Desired-state configuration with idempotent reconcilers (Proposed)
 

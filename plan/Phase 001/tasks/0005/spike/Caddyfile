@@ -1,0 +1,22 @@
+# Spike 0005: Syncthing's GUI at /syncthing/ behind the dashboard's login, with Syncthing's API key injected.
+{
+	auto_https off
+}
+
+:8080 {
+	@syncthing path /syncthing /syncthing/*
+	handle @syncthing {
+		forward_auth dashboard:9000 {
+			uri /auth/check
+		}
+		redir /syncthing /syncthing/
+		uri strip_prefix /syncthing
+		reverse_proxy syncthing:8384 {
+			header_up Host localhost:8384
+			header_up X-API-Key {env.ST_APIKEY}
+		}
+	}
+	handle {
+		reverse_proxy dashboard:9000
+	}
+}

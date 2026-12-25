@@ -1,6 +1,6 @@
 # 0005 - Spike: Syncthing's interface inside the dashboard
 
-**Status:** Not started  
+**Status:** Done (2026-12-25; [result](RESULT.md))  
 **Phase:** Phase 001 - Foundations and spikes
 
 ## Goal
