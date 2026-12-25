@@ -179,6 +179,10 @@ setup network name, and the identifier everywhere. Collision-resistant without a
 The manager never runs as root. Privileged actions go through a helper with a narrow, audited command set, never
 arbitrary shell.
 
+**History:**
+- 2026-12-25: built in task 0012: a Unix socket (`root:squirrel 0660`) with a peer-uid check, typed operations with
+  strict argument decoding, a JSON audit log in the journal, no shell.
+
 ## S14: Notifications are generic; Home Assistant is optional (Accepted)
 
 Email, push notifications (ntfy) and webhooks, with optional Home Assistant integration.

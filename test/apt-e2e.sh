@@ -80,7 +80,11 @@ for _ in $(seq 20); do in_unit 'curl -fs 127.0.0.1:8080/healthz' >/dev/null 2>&1
 grep -q '"version":"v0.1.0"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" || fail "the manager isn't answering as v0.1.0"
 grep -qx "700 root" <<<"$(out 'stat -c "%a %U" /var/lib/squirrel/identity')" || fail "identity directory permissions"
 in_unit 'test -s /boot/firmware/squirrel-card.html' || fail "no unit card on the boot partition"
-echo "ok: 0.1.0 installed, manager up, unit card written"
+grep -q '"state":"active"' <<<"$(out 'runuser -u squirrel -- squirrel-helper call service.status "{\"unit\":\"squirrel-manager.service\"}"')" \
+  || fail "the manager's user can't reach the helper"
+grep -q 'permission denied' <<<"$(in_unit 'runuser -u nobody -- squirrel-helper call ping' 2>&1 || true)" \
+  || fail "another user reached the helper"
+echo "ok: 0.1.0 installed, manager up, unit card written, helper answers only the manager"
 
 step "unattended update to 0.2.0"
 publish "$tmp/v2"

@@ -1,0 +1,14 @@
+[Unit]
+Description=Squirrel helper socket: the manager's only way to root (S13)
+Documentation=https://github.com/wymp/squirrel
+
+[Socket]
+ListenStream=/run/squirrel/helper.sock
+SocketUser=root
+SocketGroup=squirrel
+SocketMode=0660
+DirectoryMode=0755
+# The helper also checks each peer's uid; these permissions are the first fence.
+
+[Install]
+WantedBy=sockets.target

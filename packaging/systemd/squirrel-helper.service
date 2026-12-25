@@ -1,0 +1,20 @@
+[Unit]
+Description=Squirrel helper: squirrel's privileged operations (S13)
+Documentation=https://github.com/wymp/squirrel
+Requires=squirrel-helper.socket
+After=squirrel-helper.socket squirrel-firstboot.service
+
+[Service]
+ExecStart=/usr/sbin/squirrel-helper serve
+# Root, because its operations need root (services, reboots, drives). It runs no shell and accepts only its typed
+# operations; these settings keep it from the things none of them need.
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+UMask=0077
+Restart=on-failure
+
+[Install]
+Also=squirrel-helper.socket

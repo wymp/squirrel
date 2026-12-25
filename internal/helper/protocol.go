@@ -1,0 +1,102 @@
+// Package helper is the boundary between the unprivileged manager and root (decision S13).
+//
+// squirrel-helper serves a Unix socket that only root and the manager's user may use (checked with the peer's
+// credentials, not just file permissions). Each connection carries one request, a JSON object naming an operation and
+// its arguments, and gets one response. Operations are a fixed, typed set: arguments are decoded strictly (unknown
+// fields are errors), validated, and executed without a shell. Every request is written to the audit log.
+package helper
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+)
+
+// DefaultSocket is where squirrel-helper.socket listens.
+const DefaultSocket = "/run/squirrel/helper.sock"
+
+// maxRequest bounds a request's size; no operation needs more.
+const maxRequest = 64 << 10
+
+// Request is one call to the helper.
+type Request struct {
+	Op   string          `json:"op"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// Response is the helper's answer. Exactly one of Result and Error is meaningful.
+type Response struct {
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// Error is an operation's failure as reported by the helper.
+type Error struct {
+	Op  string
+	Msg string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("helper: %s: %s", e.Op, e.Msg) }
+
+// Client calls the helper. The zero value uses DefaultSocket.
+type Client struct {
+	Socket string
+}
+
+// Call runs op with args (marshaled to JSON; nil for none) and decodes the result into result (nil to ignore it).
+// The context bounds the whole call, including the operation itself.
+func (c *Client) Call(ctx context.Context, op string, args, result any) error {
+	socket := c.Socket
+	if socket == "" {
+		socket = DefaultSocket
+	}
+	req := Request{Op: op}
+	if args != nil {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return fmt.Errorf("helper: %s: encoding arguments: %w", op, err)
+		}
+		req.Args = raw
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", socket)
+	if err != nil {
+		return fmt.Errorf("helper: %w", err)
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return fmt.Errorf("helper: %s: sending: %w", op, err)
+	}
+	var resp Response
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("helper: %s: %w", op, ctx.Err())
+		}
+		return fmt.Errorf("helper: %s: reading the response: %w", op, err)
+	}
+	if !resp.OK {
+		return &Error{Op: op, Msg: resp.Error}
+	}
+	if result != nil && len(resp.Result) > 0 {
+		if err := json.Unmarshal(resp.Result, result); err != nil {
+			return fmt.Errorf("helper: %s: decoding the result: %w", op, err)
+		}
+	}
+	return nil
+}
+
+// IsHelperError reports whether err is a failure reported by the helper (as opposed to not reaching it).
+func IsHelperError(err error) bool {
+	var e *Error
+	return errors.As(err, &e)
+}

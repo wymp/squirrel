@@ -1,6 +1,6 @@
 # 0012 - Privileged helper
 
-**Status:** Not started  
+**Status:** In progress (the helper service and its first operations; more operations land with their tasks)  
 **Phase:** Phase 002 - Base image and unit identity  
 **Depends on:** [0007 - Manager project skeleton and a Pi 3 memory check](<../../../Phase 001/tasks/0007/task.md>)
 
@@ -13,3 +13,24 @@ an audit log; no arbitrary shell; reachable only from the manager (a Unix socket
 
 ## Done when
 The manager runs as its own user, and every privileged action in the codebase goes through the helper.
+
+## Progress (2026-12-25)
+- **`internal/helper`:** one JSON request per connection on `/run/squirrel/helper.sock`. The peer's uid is checked with
+  `SO_PEERCRED` (root and the manager's user), on top of the socket's `root:squirrel 0660`. Operations are defined
+  with `helper.Define`, which decodes arguments strictly (unknown fields are errors) and validates them before the
+  handler runs. Commands run by absolute path with a fixed argument list and a minimal environment, never a shell.
+  Every request, accepted or not, goes to the audit log (JSON in the journal), with secrets redacted by arguments
+  that implement `Redacter`. Operations that change the system run one at a time; a panic becomes an error. Requests
+  are limited to 64 KiB.
+- **Operations so far:** `ping`, `service.status` and `service.restart` (only `squirrel-*.service` units, not the
+  helper itself), `system.reboot-required` (Debian's `/run/reboot-required` files), `system.reboot` (with a plain-text
+  reason), `boot.remove-card-files` (for the wizard, 0066 step 6). Drive, network and update operations come with
+  0020/0023, 0015 and 0014.
+- **`squirrel-helper serve`** with `squirrel-helper.socket` (socket activation) and `squirrel-helper.service`;
+  `squirrel-helper call OP [JSON]` for maintainers and tests.
+- **Verified:** unit tests (with `-race`) for peer rejection, strict decoding, validation (option injection, path
+  tricks, other services), redaction, panics, exclusivity and timeouts. Under systemd in a container, the manager's
+  user reached the helper from a sandbox like the manager's (`ProtectSystem=strict`), `nobody` was refused by the
+  socket's permissions, and the journal held the audit trail. `test/apt-e2e.sh` checks the same after installing.
+- **Left:** the manager has no privileged actions yet. Each task that adds one adds a helper operation; "done when"
+  is checked again as they land.

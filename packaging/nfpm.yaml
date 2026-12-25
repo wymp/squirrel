@@ -35,6 +35,10 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-firstboot.service
   - src: packaging/systemd/squirrel-manager.service
     dst: /usr/lib/systemd/system/squirrel-manager.service
+  - src: packaging/systemd/squirrel-helper.socket
+    dst: /usr/lib/systemd/system/squirrel-helper.socket
+  - src: packaging/systemd/squirrel-helper.service
+    dst: /usr/lib/systemd/system/squirrel-helper.service
   - src: packaging/systemd/squirrel.sysusers
     dst: /usr/lib/sysusers.d/squirrel.conf
   - src: packaging/systemd/squirrel.tmpfiles

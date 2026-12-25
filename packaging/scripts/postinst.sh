@@ -15,11 +15,11 @@ else
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
-  systemctl enable squirrel-firstboot.service squirrel-manager.service >/dev/null
+  systemctl enable squirrel-firstboot.service squirrel-helper.socket squirrel-manager.service >/dev/null
   # On upgrades, restart the manager so the new version runs (first boot is a one-shot; it runs once per boot).
   if [ "$1" = "configure" ] && [ -n "$2" ]; then
-    systemctl try-restart squirrel-manager.service || true
+    systemctl try-restart squirrel-helper.service squirrel-manager.service || true
   else
-    systemctl start squirrel-firstboot.service squirrel-manager.service || true
+    systemctl start squirrel-firstboot.service squirrel-helper.socket squirrel-manager.service || true
   fi
 fi

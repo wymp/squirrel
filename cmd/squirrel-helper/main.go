@@ -1,16 +1,24 @@
 // Command squirrel-helper is the only part of squirrel that runs as root (decision S13): a small, audited set of
-// privileged operations, never arbitrary shell. This skeleton has its first operation, first-boot identity (plan
-// tasks 0010 and 0066); the service the manager talks to comes with task 0012.
+// privileged operations, never arbitrary shell. `serve` answers the manager on a Unix socket (internal/helper, task
+// 0012); `firstboot` gives the unit its identity before anything else starts (tasks 0010 and 0066).
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
+	"net"
 	"os"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"syscall"
 	"time"
 
+	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/version"
 )
@@ -21,6 +29,11 @@ Usage:
   squirrel-helper firstboot [--boot /boot/firmware] [--state /var/lib/squirrel/identity] [--public /var/lib/squirrel/unit.json]
         Give the unit its identity: import the provisioning bundle from the boot partition, or make one and leave
         the unit's card there; publish the unit's public facts for the manager. Safe to run on every boot.
+  squirrel-helper serve [--socket /run/squirrel/helper.sock] [--manager-user squirrel] [--boot /boot/firmware]
+        Answer the manager's requests. Uses the socket systemd passes (squirrel-helper.socket) if there is one.
+        Only root and the manager's user may connect; every request goes to the audit log (the journal).
+  squirrel-helper call OP [ARGS-JSON]
+        Send one request to the running helper and print the result (for maintainers and tests).
   squirrel-helper version
 `
 
@@ -64,6 +77,24 @@ func run(args []string) error {
 		}
 		fmt.Printf("unit %s: identity %s\n", b.UnitID, src)
 		return nil
+	case "serve":
+		return serve(args[1:])
+	case "call":
+		if len(args) < 2 || len(args) > 3 {
+			return errors.New("usage: squirrel-helper call OP [ARGS-JSON]")
+		}
+		var callArgs any
+		if len(args) == 3 {
+			callArgs = json.RawMessage(args[2])
+		}
+		var result json.RawMessage
+		if err := (&helper.Client{}).Call(context.Background(), args[1], callArgs, &result); err != nil {
+			return err
+		}
+		if len(result) > 0 && string(result) != "null" {
+			fmt.Println(string(result))
+		}
+		return nil
 	case "version":
 		fmt.Println(version.Version)
 		return nil
@@ -71,4 +102,68 @@ func run(args []string) error {
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func serve(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	socket := fs.String("socket", helper.DefaultSocket, "the socket to listen on when systemd doesn't pass one")
+	managerUser := fs.String("manager-user", "squirrel", "the user the manager runs as")
+	boot := fs.String("boot", "/boot/firmware", "the boot partition")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	audit := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "audit")
+
+	allowed := []uint32{0}
+	u, err := user.Lookup(*managerUser)
+	if err != nil {
+		return fmt.Errorf("the manager's user: %w", err)
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return fmt.Errorf("the manager's user: uid %q: %w", u.Uid, err)
+	}
+	allowed = append(allowed, uint32(uid))
+
+	l, err := helper.SystemdListener()
+	if err != nil {
+		return err
+	}
+	if l == nil {
+		if l, err = listen(*socket, u); err != nil {
+			return err
+		}
+	}
+	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run"}
+	srv, err := helper.NewServer(helper.Ops(env), allowed, audit)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	audit.Info("serving", "version", version.Version, "manager_uid", uid)
+	return srv.Serve(ctx, l)
+}
+
+// listen makes the socket by hand (without systemd): owned by root, group of the manager's user, mode 0660.
+func listen(path string, manager *user.User) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	gid, err := strconv.Atoi(manager.Gid)
+	if err == nil {
+		err = os.Chown(path, 0, gid)
+	}
+	if err == nil {
+		err = os.Chmod(path, 0o660)
+	}
+	if err != nil {
+		l.Close()
+		return nil, fmt.Errorf("securing %s: %w", path, err)
+	}
+	return l, nil
 }
