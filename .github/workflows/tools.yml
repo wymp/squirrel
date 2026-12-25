@@ -1,0 +1,69 @@
+# Daily: keeps the bundled tools current (decision S23, task 0014). When Syncthing, restic, rest-server, Caddy or a
+# Caddy plugin has a new release, this verifies and packages it, runs the tests, commits the new pins, tags the next
+# patch release and starts the release workflow. The release goes to `testing` at once and to `stable` after the soak
+# (release.yml), which is short when the upstream notes mention a security fix.
+name: Tools
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: check upstream
+        id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/tools-watch --apply
+      - name: verify and package the new versions
+        if: steps.watch.outputs.changed != ''
+        run: |
+          for t in ${{ steps.watch.outputs.changed }}; do
+            scripts/package-tool "$t" arm64
+            scripts/package-tool "$t" amd64
+          done
+          go test ./...
+          go -C packaging/tools/caddy test ./...
+      - name: commit, tag and release
+        if: steps.watch.outputs.changed != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ steps.watch.outputs.summary }}
+          SECURITY: ${{ steps.watch.outputs.security }}
+        run: |
+          git config user.name "squirrel-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packaging/tools
+          git commit -m "Update bundled tools: $SUMMARY"
+          git push origin HEAD:main
+          last="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -v -- - | head -1 || true)"
+          if [ -z "$last" ]; then
+            echo "::notice::No release yet; the new pins ship with the first release."
+            exit 0
+          fi
+          IFS=. read -r major minor patch <<<"${last#v}"
+          next="v$major.$minor.$((patch + 1))"
+          git tag -a "$next" -m "$next: $SUMMARY"
+          git push origin "$next"
+          # A tag pushed with this workflow's token doesn't start other workflows, but a dispatch does. On main, the
+          # same run publishes too.
+          gh workflow run release.yml --ref main -f tag="$next" -f security="$SECURITY"

@@ -1,0 +1,7 @@
+# Upstream versions of the tools squirrel bundles (decision S23). CI's tool watcher bumps these; Caddy's version and
+# plugins are pinned in caddy/go.mod instead. TOOLS_REVISION is the Debian revision of every tool package: bump it when
+# the packaging changes. It only ever goes up (it's shared, so resetting it could make a tool's version go backwards).
+SYNCTHING_VERSION=2.2.0
+RESTIC_VERSION=0.20.0
+REST_SERVER_VERSION=0.15.0
+TOOLS_REVISION=1

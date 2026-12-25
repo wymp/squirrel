@@ -1,6 +1,6 @@
 # 0067 - Packages, the apt repository, and installing on an existing Raspberry Pi OS
 
-**Status:** In progress (the `squirrel` and keyring packages, repository, signing and installer are built; waiting on the key ceremony and the bundled-tool packages)  
+**Status:** In progress (all packages, the repository, signing and installer are built; waiting on the key ceremony and hardware)  
 **Phase:** Phase 002 - Base image and unit identity  
 **Depends on:** [0007 - Manager project skeleton and a Pi 3 memory check](<../../../Phase 001/tasks/0007/task.md>)
 
@@ -54,9 +54,16 @@ package and the edit survive.
 - **Found and fixed:** `unit.json` was written 0600 under the service's `UMask=0077`, so the manager couldn't read
   it; the helper now sets the mode explicitly. The boot partition's text card was named `squirrel-setup-code.txt`
   but holds the whole card, unit key included; renamed `squirrel-card.txt`.
+- **Bundled tools** (`scripts/package-tool TOOL ARCH`, `make deb-tools`): `squirrel-syncthing`, `squirrel-restic`,
+  `squirrel-rest-server` and `squirrel-caddy`, binaries in `/usr/libexec/squirrel/`, versions pinned in
+  `packaging/tools/versions`. Upstream checksums must carry a valid signature from a key pinned in
+  `packaging/tools/keys/` (checked: a wrong key is refused), and only the signed text is used. Caddy is built from
+  `packaging/tools/caddy/` (its own Go module) with caddy-dynamicdns and squirrel's own DuckDNS adapter, since
+  `caddy-dns/duckdns` has no license; a live staging certificate through DuckDNS worked with it. Installed alongside
+  Debian's `restic` without conflict.
 - **Left:**
   - The key ceremony (the author), then enabling Pages and tagging the first release.
-  - Bundled-tool packages (Syncthing, restic, rest-server, Caddy with the DuckDNS module).
+  - Service units for the tools come with the tasks that run them (Syncthing: 0029; rest-server: 0039; Caddy: 0026).
   - The unattended-upgrades origin for this repository, and the install-unattended half of "done when" (0014).
   - A real Raspberry Pi OS Lite run on hardware.
   - Possibly `Valid-Until` on the indexes, with a scheduled re-sign, against replayed old metadata. Today an attacker

@@ -4,8 +4,8 @@
 # Usage: scripts/apt-repo OUT SUITE=DEBDIR [SUITE=DEBDIR ...]
 #   e.g. scripts/apt-repo site/apt stable=debs/stable testing=debs/testing
 #
-# Every .deb in DEBDIR goes into SUITE. The suites share one pool, so a package in both is stored once. OUT is
-# replaced. Needs apt-ftparchive (apt-utils) and gpg.
+# Every .deb in DEBDIR goes into SUITE. The suites share one pool, so a package in both is stored once (the first
+# suite's copy, if two differ). OUT is replaced. Needs apt-ftparchive (apt-utils) and gpg.
 #
 # Environment:
 #   SIGNING_KEY  key ID or fingerprint to sign with (required). Append "!" to force a particular subkey.
@@ -41,7 +41,9 @@ for arg in "$@"; do
     rel="pool/main/$prefix/$pkg/$(basename "$deb")"
     mkdir -p "$tmp/repo/$(dirname "$rel")" "$tmp/suites/$suite/$(dirname "$rel")"
     if [ -e "$tmp/repo/$rel" ]; then
-      cmp -s "$deb" "$tmp/repo/$rel" || die "two different files named $(basename "$deb")"
+      # Same name, so same package and version, but a rebuild (Caddy compiled by a newer Go, say). The first one
+      # given wins: list the newest packages first.
+      cmp -s "$deb" "$tmp/repo/$rel" || echo "apt-repo: $(basename "$deb") given twice with different contents; keeping the first" >&2
     else
       cp "$deb" "$tmp/repo/$rel"
     fi

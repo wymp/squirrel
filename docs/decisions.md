@@ -134,6 +134,9 @@ Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner
 - 2026-12-25: Accepted after spike 0006 ([result](<../plan/Phase 001/tasks/0006/RESULT.md>)): a trusted certificate on
   port 8443 in about 8 seconds, through DuckDNS. The CNAME path validated as configuration only; task 0026 verifies
   it with a real domain. Chose Caddy's dynamic-DNS app over writing our own updater.
+- 2026-12-25: the DuckDNS provider is squirrel's own small adapter over `libdns/duckdns` (MIT), because
+  `caddy-dns/duckdns` has no license and can't be redistributed in a binary. Same module ID and Caddyfile syntax;
+  verified with a live staging certificate.
 
 ## S10: Caddy fronts everything; Syncthing's interface is served on the hub's own domain (Accepted)
 
@@ -283,6 +286,14 @@ a fork.
 
 **Why:** an appliance on the internet that nobody logs into must patch itself, and owners must be told when it
 can't.
+
+**History:**
+- 2026-12-25: the mechanism (task 0067, 0014). The tools are packaged as `squirrel-syncthing`, `squirrel-restic`,
+  `squirrel-rest-server` and `squirrel-caddy`, installed under `/usr/libexec/squirrel/` so they never collide with
+  Debian's packages an owner might install. Upstream binaries are accepted only with a valid signature from a pinned
+  upstream key on their checksums; Caddy is built from pinned sources. A daily CI job bumps the pins, packages and
+  tests, and cuts a patch release; releases reach `testing` at once and `stable` after 7 days, or 12 hours when the
+  upstream notes mention a security fix.
 
 ## S24: The manager and helper are written in Go (Accepted)
 

@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Packages a bundled tool as squirrel-TOOL for ARCH (decision S23, task 0067), at the version pinned in
+# packaging/tools/versions (Caddy: packaging/tools/caddy/go.mod).
+#
+# Usage: scripts/package-tool syncthing|restic|rest-server|caddy arm64|amd64
+#
+# Upstream binaries are used only if their checksum file is signed by a key pinned in packaging/tools/keys/, and only
+# the signed text is trusted. Caddy is built from source; Go's checksum database verifies its modules. Installs to
+# /usr/libexec/squirrel/, so Debian's own packages of the same tools can be installed alongside.
+# Needs curl, gpg, sha256sum, Docker (nfpm) and Go or Docker (scripts/go). Writes dist/squirrel-TOOL_*.deb.
+set -euo pipefail
+
+die() { echo "package-tool: $*" >&2; exit 1; }
+[ $# -eq 2 ] || die "usage: $0 syncthing|restic|rest-server|caddy arm64|amd64"
+tool=$1; arch=$2
+case "$arch" in arm64|amd64) ;; *) die "unsupported architecture $arch" ;; esac
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
+# shellcheck source=/dev/null
+. packaging/tools/versions
+
+work="build/tools/$tool/$arch"
+rm -rf "$work"; mkdir -p "$work/dl" "$work/root" dist
+gh_dl() { curl -fsSL --retry 3 -o "$work/dl/$2" "https://github.com/$1/releases/download/$3/$2"; }
+
+# verify_sums KEYFILE SIGNED [DETACHED-SIG] -> writes the verified checksum text to $work/sums.
+verify_sums() {
+  local key=$1 signed=$2 sig=${3:-} home fprs
+  home="$(mktemp -d)"
+  gpg --homedir "$home" --batch --quiet --import "$key" 2>/dev/null
+  fprs="$(gpg --homedir "$home" --with-colons --show-keys "$key" 2>/dev/null | awk -F: '$1=="pub"{p=1;next} $1=="fpr"&&p{print $10;p=0}')"
+  if [ -n "$sig" ]; then
+    gpg --homedir "$home" --batch --status-fd 3 --verify "$sig" "$signed" 3>"$work/status" 2>/dev/null || true
+    cp "$signed" "$work/sums"
+  else
+    gpg --homedir "$home" --batch --status-fd 3 --output "$work/sums" --decrypt "$signed" 3>"$work/status" 2>/dev/null || true
+  fi
+  rm -rf "$home"
+  # VALIDSIG's last field is the signing key's primary fingerprint.
+  grep -qxF -f <(echo "$fprs") < <(awk '$2=="VALIDSIG"{print $NF}' "$work/status") \
+    || die "no valid signature from $(basename "$key") on $(basename "$signed")"
+}
+
+# check_sum FILE: FILE's SHA-256 must match the verified checksum text.
+check_sum() {
+  local name want got
+  name="$(basename "$1")"
+  want="$(awk -v n="$name" '{f=$2; sub(/^\*/, "", f)} f==n {print $1}' "$work/sums")"
+  [ -n "$want" ] || die "$name isn't in the signed checksums"
+  got="$(sha256sum "$1" | cut -d' ' -f1)"
+  [ "$want" = "$got" ] || die "$name: checksum mismatch"
+}
+
+case "$tool" in
+  syncthing)
+    version=$SYNCTHING_VERSION; license=MPL-2.0; bin=syncthing
+    desc="Syncthing, packaged for squirrel's sync hub"
+    tarball="syncthing-linux-$arch-v$version.tar.gz"
+    gh_dl syncthing/syncthing sha256sum.txt.asc "v$version"
+    gh_dl syncthing/syncthing "$tarball" "v$version"
+    verify_sums packaging/tools/keys/syncthing.asc "$work/dl/sha256sum.txt.asc"
+    check_sum "$work/dl/$tarball"
+    tar -xzf "$work/dl/$tarball" -C "$work/dl"
+    cp "$work/dl/syncthing-linux-$arch-v$version/syncthing" "$work/root/$bin"
+    cp "$work/dl/syncthing-linux-$arch-v$version/LICENSE.txt" "$work/root/copyright"
+    ;;
+  restic)
+    version=$RESTIC_VERSION; license=BSD-2-Clause; bin=restic
+    desc="restic, packaged for squirrel's backups"
+    file="restic_${version}_linux_$arch.bz2"
+    gh_dl restic/restic SHA256SUMS "v$version"
+    gh_dl restic/restic SHA256SUMS.asc "v$version"
+    gh_dl restic/restic "$file" "v$version"
+    verify_sums packaging/tools/keys/restic.asc "$work/dl/SHA256SUMS" "$work/dl/SHA256SUMS.asc"
+    check_sum "$work/dl/$file"
+    bunzip2 -c "$work/dl/$file" > "$work/root/$bin"
+    # The release has no license file; the source tarball (also signed) does.
+    gh_dl restic/restic "restic-$version.tar.gz" "v$version"
+    check_sum "$work/dl/restic-$version.tar.gz"
+    tar -xzf "$work/dl/restic-$version.tar.gz" -C "$work/dl" "restic-$version/LICENSE"
+    cp "$work/dl/restic-$version/LICENSE" "$work/root/copyright"
+    ;;
+  rest-server)
+    version=$REST_SERVER_VERSION; license=BSD-2-Clause; bin=rest-server
+    desc="rest-server, packaged for squirrel's backup targets"
+    tarball="rest-server_${version}_linux_$arch.tar.gz"
+    gh_dl restic/rest-server SHA256SUMS "v$version"
+    gh_dl restic/rest-server SHA256SUMS.asc "v$version"
+    gh_dl restic/rest-server "$tarball" "v$version"
+    verify_sums packaging/tools/keys/restic.asc "$work/dl/SHA256SUMS" "$work/dl/SHA256SUMS.asc"
+    check_sum "$work/dl/$tarball"
+    tar -xzf "$work/dl/$tarball" -C "$work/dl"
+    cp "$work/dl/rest-server_${version}_linux_$arch/rest-server" "$work/root/$bin"
+    cp "$work/dl/rest-server_${version}_linux_$arch/LICENSE" "$work/root/copyright"
+    ;;
+  caddy)
+    version="$(awk '$1=="github.com/caddyserver/caddy/v2"{sub(/^v/, "", $2); print $2}' packaging/tools/caddy/go.mod)"
+    license="Apache-2.0 AND MIT AND AGPL-3.0-or-later"; bin=caddy
+    desc="Caddy with the DuckDNS and dynamic DNS plugins, packaged for squirrel"
+    [ -n "$version" ] || die "can't read Caddy's version from packaging/tools/caddy/go.mod"
+    GOOS=linux GOARCH=$arch CGO_ENABLED=0 GOFLAGS=-mod=readonly scripts/go -C packaging/tools/caddy \
+      build -trimpath -ldflags "-s -w" -o "../../../$work/root/$bin" .
+    cat > "$work/root/copyright" <<EOF
+Caddy $version, built from source with github.com/mholt/caddy-dynamicdns and squirrel's DuckDNS adapter
+(versions: packaging/tools/caddy/go.mod in https://github.com/wymp/squirrel).
+
+Caddy: Copyright 2015 Matthew Holt and The Caddy Authors; Apache License 2.0.
+caddy-dynamicdns: Copyright Matthew Holt; Apache License 2.0.
+libdns/duckdns: its authors; MIT License.
+The DuckDNS adapter: the squirrel authors; GNU AGPL 3.0 or later.
+On Debian systems the Apache License and the GPL family are in /usr/share/common-licenses/. Sources:
+https://github.com/caddyserver/caddy, https://github.com/mholt/caddy-dynamicdns, https://github.com/libdns/duckdns,
+https://github.com/wymp/squirrel.
+EOF
+    ;;
+  *) die "unknown tool $tool" ;;
+esac
+chmod 0755 "$work/root/$bin"
+
+cat > "$work/nfpm.yaml" <<EOF
+name: squirrel-$tool
+arch: $arch
+platform: linux
+version: $version
+release: $TOOLS_REVISION
+section: net
+priority: optional
+maintainer: "Squirrel maintainers <https://github.com/wymp/squirrel/issues>"
+description: |-
+  $desc.
+  The upstream release, verified against its signed checksums (or, for Caddy,
+  built from pinned sources), installed under /usr/libexec/squirrel/ so it
+  never conflicts with Debian's own package. Squirrel runs and configures it.
+vendor: wymp
+homepage: https://github.com/wymp/squirrel
+license: $license
+contents:
+  - src: $work/root/$bin
+    dst: /usr/libexec/squirrel/$bin
+    file_info:
+      mode: 0755
+  - src: $work/root/copyright
+    dst: /usr/share/doc/squirrel-$tool/copyright
+EOF
+docker run --rm --user "$(id -u):$(id -g)" -v "$repo:/src" -w /src -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct -- packaging/tools scripts/package-tool 2>/dev/null | grep . || date +%s)" \
+  goreleaser/nfpm:latest package --config "$work/nfpm.yaml" --packager deb --target dist/

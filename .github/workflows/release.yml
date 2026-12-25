@@ -1,12 +1,30 @@
-# Releases (decision S27): a tag vX.Y.Z builds the packages, attaches them to a GitHub release, and republishes the
-# apt repository on GitHub Pages. A tag with a hyphen (v0.3.0-rc.1) is a prerelease and goes to the testing suite only.
-# Run it by hand (workflow_dispatch) to republish the repository without a new release.
+# Releases (decisions S23, S27).
+#
+# - A tag vX.Y.Z (or a dispatch with `tag`, which the tool watcher uses) builds squirrel, the keyring and the bundled
+#   tools for arm64 and amd64, and attaches them to a GitHub release. A tag with a hyphen (v0.3.0-rc.1) is a
+#   prerelease.
+# - Runs on main (daily, by hand, or handed off by a tag build) then republish the signed apt repository on GitHub Pages:
+#     testing: the 3 newest releases and prereleases, at once.
+#     stable:  the 3 newest releases that have soaked: 7 days, or 12 hours for a release marked [security]. Until
+#              one has, the oldest release, so stable is never empty and never skips the soak.
+#   A release's packages stay downloadable from its release page after they leave the repository.
 name: Release
 
 on:
   push:
     tags: ["v[0-9]*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and release (empty: only republish the repository)"
+        type: string
+        default: ""
+      security:
+        description: "Mark the release [security] (shorter soak before stable)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "30 6 * * *"
 
 permissions:
   contents: read
@@ -17,36 +35,57 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: test
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          go -C packaging/tools/caddy test ./...
       - name: build packages
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          make deb ARCH=arm64 VERSION="$GITHUB_REF_NAME" DEB_VERSION="${version//-/\~}"
-          make deb ARCH=amd64 VERSION="$GITHUB_REF_NAME" DEB_VERSION="${version//-/\~}"
+          version="${TAG#v}"
+          for arch in arm64 amd64; do
+            make deb ARCH=$arch VERSION="$TAG" DEB_VERSION="${version//-/\~}"
+            make deb-tools ARCH=$arch
+          done
           make deb-keyring
+          ls -l dist/*.deb
       - name: create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          SECURITY: ${{ inputs.security }}
         run: |
-          flags=(--verify-tag --generate-notes)
-          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*.deb
+          title="$TAG"
+          if [ "$SECURITY" = "true" ] || git tag -l --format='%(contents)' "$TAG" | grep -qF '[security]'; then
+            title="$TAG [security]"
+          fi
+          flags=(--verify-tag --generate-notes --title "$title")
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" "${flags[@]}" dist/*.deb
+      - name: publish from main
+        # The github-pages environment deploys only from the default branch, so a tag build hands publishing to a
+        # run on main.
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --ref main
 
   publish:
     needs: build
-    if: always() && (needs.build.result == 'success' || github.event_name == 'workflow_dispatch')
+    if: always() && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,46 +96,63 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
-      - name: install tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
-      - name: gather packages
+      - name: choose releases
+        id: choose
         env:
           GH_TOKEN: ${{ github.token }}
-        # stable: the 3 newest releases; testing: the 3 newest releases or prereleases. A release's packages stay
-        # downloadable from its release page after they leave the repository.
         run: |
-          mkdir -p debs/stable debs/testing
-          gh release list --limit 50 --json tagName,isPrerelease,isDraft \
-            --jq '.[] | select(.isDraft | not) | [.tagName, .isPrerelease] | @tsv' > releases.tsv
-          awk -F'\t' '$2=="false"' releases.tsv | head -3 | cut -f1 > stable.txt
+          gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,name \
+            --jq '.[] | select(.isDraft | not) | [.tagName, .isPrerelease, .publishedAt, .name] | @tsv' > releases.tsv
+          if [ ! -s releases.tsv ]; then
+            echo "::notice::No releases yet; nothing to publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          now=$(date -u +%s)
           head -3 releases.tsv | cut -f1 > testing.txt
-          for suite in stable testing; do
+          : > stable.txt
+          while IFS=$'\t' read -r tag pre published name; do
+            [ "$pre" = "false" ] || continue
+            soak=$((7 * 86400)); case "$name" in *"[security]"*) soak=$((12 * 3600)) ;; esac
+            [ $((now - $(date -u -d "$published" +%s))) -ge "$soak" ] && echo "$tag" >> stable.txt
+          done < releases.tsv
+          if [ ! -s stable.txt ]; then
+            awk -F'\t' '$2=="false"' releases.tsv | tail -1 | cut -f1 > stable.txt
+          fi
+          head -3 stable.txt > stable.tmp && mv stable.tmp stable.txt
+          echo "testing: $(paste -sd' ' testing.txt)"; echo "stable: $(paste -sd' ' stable.txt)"
+      - name: gather packages
+        if: steps.choose.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for suite in testing stable; do
+            mkdir -p "debs/$suite"
             while read -r tag; do
               gh release download "$tag" --pattern '*.deb' --dir "debs/$suite" --skip-existing
             done < "$suite.txt"
           done
           ls -R debs
+      - name: install tools
+        if: steps.choose.outputs.skip != 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
       - name: import the signing key
+        if: steps.choose.outputs.skip != 'true'
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
           APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
         run: |
           [ -n "$APT_SIGNING_KEY" ] || { echo "::error::APT_SIGNING_KEY isn't set; see docs/maintainers/apt-signing.md"; exit 1; }
           echo "$APT_SIGNING_KEY" | gpg --batch --import
-          mkdir -p ~/.gnupg
-          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
-          echo "passphrase-file $RUNNER_TEMP/passphrase" >> ~/.gnupg/gpg.conf
           printf '%s' "$APT_SIGNING_PASSPHRASE" > "$RUNNER_TEMP/passphrase"
-          gpgconf --kill gpg-agent
+          { echo "pinentry-mode loopback"; echo "passphrase-file $RUNNER_TEMP/passphrase"; } >> ~/.gnupg/gpg.conf
       - name: assemble the repository
+        if: steps.choose.outputs.skip != 'true'
         env:
           SIGNING_KEY: ${{ secrets.APT_SIGNING_SUBKEY }}!
         run: |
-          args=()
-          for suite in stable testing; do
-            ls debs/$suite/*.deb >/dev/null 2>&1 && args+=("$suite=debs/$suite")
-          done
-          scripts/apt-repo site/apt "${args[@]}"
+          # testing first: it holds the newest builds, and the first copy of a file name wins.
+          scripts/apt-repo site/apt testing=debs/testing stable=debs/stable
           # The keyring for the installer, merged from the keys in this commit.
           h="$(mktemp -d)"; gpg --homedir "$h" --batch --quiet --import packaging/keyring/keys/*.asc
           gpg --homedir "$h" --batch --armor --export > site/apt/squirrel-archive-keyring.asc
@@ -104,7 +160,9 @@ jobs:
           cp docs/site/index.html site/index.html
           rm -f "$RUNNER_TEMP/passphrase"
       - uses: actions/upload-pages-artifact@v4
+        if: steps.choose.outputs.skip != 'true'
         with:
           path: site
       - id: deploy
+        if: steps.choose.outputs.skip != 'true'
         uses: actions/deploy-pages@v4

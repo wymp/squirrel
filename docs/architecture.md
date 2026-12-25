@@ -305,8 +305,10 @@ Everything updates automatically, security updates first (S23):
 - **OS:** `unattended-upgrades` installs Debian security and stable updates, and updates from the Raspberry Pi
   archive (kernel, firmware).
 - **Squirrel, Syncthing, restic, Caddy, rest-server:** packages from squirrel's signed apt repository (S27),
-  `https://wymp.github.io/squirrel/apt/`, installed by the same unattended run. CI repackages upstream releases once
-  tests pass, security releases within a day. An OpenPGP master key kept offline certifies a CI signing subkey, renewed
+  `https://wymp.github.io/squirrel/apt/`, installed by the same unattended run. The tools install under
+  `/usr/libexec/squirrel/` as `squirrel-*` packages, so Debian's own packages can sit alongside. A daily CI job
+  verifies new upstream releases against pinned upstream keys, packages and tests them, and cuts a release: `testing`
+  gets it at once, `stable` after 7 days (12 hours for security fixes). An OpenPGP master key kept offline certifies a CI signing subkey, renewed
   yearly; a `squirrel-archive-keyring` package carries key changes to units through ordinary updates, so keys can't
   silently expire.
 - **Restarts:** when an update needs one, in a nightly maintenance window (default 04:00 local), never during a

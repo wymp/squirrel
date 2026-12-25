@@ -26,7 +26,7 @@ build-arm64:
 	@for c in $(CMDS); do GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/linux-arm64/$$c ./cmd/$$c || exit 1; done
 
 clean:
-	rm -rf bin
+	rm -rf bin build dist
 
 # Debian package: make deb ARCH=arm64 (default) or ARCH=amd64. Uses Docker's goreleaser/nfpm image. nfpm doesn't
 # expand variables in file paths, so the config is rendered per architecture first.
@@ -55,3 +55,9 @@ deb-keyring:
 		gpg --homedir "$$h" --batch --armor --export > dist/keyring/squirrel-archive-keyring.asc
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" -w /src -e KEYRING_VERSION=$(KEYRING_VERSION) -e SOURCE_DATE_EPOCH=$(KEYS_EPOCH) \
 		goreleaser/nfpm:latest package --config packaging/keyring/nfpm.yaml --packager deb --target dist/
+
+# The bundled tools (squirrel-syncthing, -restic, -rest-server, -caddy) at the versions in packaging/tools/.
+TOOLS := syncthing restic rest-server caddy
+.PHONY: deb-tools
+deb-tools:
+	@for t in $(TOOLS); do scripts/package-tool $$t $(ARCH) || exit 1; done

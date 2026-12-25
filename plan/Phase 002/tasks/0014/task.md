@@ -1,6 +1,6 @@
 # 0014 - Automatic updates for the OS, the bundled tools and squirrel
 
-**Status:** Not started  
+**Status:** In progress (steps 3 and 5 built in CI; the unit side waits on hardware and 0012)  
 **Phase:** Phase 002 - Base image and unit identity  
 **Depends on:** [0067 - Packages, the apt repository, and installing on an existing Raspberry Pi OS](<../0067/task.md>)
 
@@ -25,3 +25,17 @@ owner is told when they can't.
 ## Done when
 A test unit installs an OS security update and a new Syncthing release unattended, restarts within its window, and
 rolls back a deliberately broken squirrel release.
+
+## Progress (2026-12-25)
+- **Step 3:** `.github/workflows/tools.yml` runs `scripts/tools-watch --apply` daily: new Syncthing, restic and
+  rest-server releases (GitHub), and new Caddy, caddy-dynamicdns and libdns/duckdns versions (Go modules, compared
+  with `@latest` because caddy-dynamicdns is untagged). It packages and verifies the new versions, runs the tests,
+  commits the pins, tags the next patch release and dispatches `release.yml`, marking it `[security]` when the
+  upstream notes mention a security fix or a CVE (a heuristic; a false positive only shortens the soak). Tested
+  against older pins in a scratch copy.
+- **Staged rollout:** `release.yml` publishes daily: `testing` gets the 3 newest releases at once; `stable` the 3
+  newest that have soaked 7 days (12 hours if `[security]`), or the oldest release until one has.
+- **Step 5:** `scripts/apt-key-check` in `.github/workflows/keys.yml` (weekly) fails 60 days before the signing subkey
+  expires; renewal is in [docs/maintainers/apt-signing.md](../../../../docs/maintainers/apt-signing.md).
+- **Left:** the unattended-upgrades drop-in (step 1), restarts (2), rollback (4) and alerts (6), all on the unit.
+  None of the CI path has run for real yet: it needs the signing secrets and a first release.
