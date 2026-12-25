@@ -9,6 +9,7 @@
 .env
 .env.*
 *.pem
+!**/testdata/*.pem
 *.key
 
 # Build output
