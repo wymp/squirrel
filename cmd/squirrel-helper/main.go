@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,9 +18,9 @@ import (
 const usage = `squirrel-helper performs squirrel's privileged operations.
 
 Usage:
-  squirrel-helper firstboot [--boot /boot/firmware] [--state /var/lib/squirrel/identity]
+  squirrel-helper firstboot [--boot /boot/firmware] [--state /var/lib/squirrel/identity] [--public /var/lib/squirrel/unit.json]
         Give the unit its identity: import the provisioning bundle from the boot partition, or make one and leave
-        the unit's card there. Safe to run on every boot.
+        the unit's card there; publish the unit's public facts for the manager. Safe to run on every boot.
   squirrel-helper version
 `
 
@@ -40,11 +41,23 @@ func run(args []string) error {
 		fs := flag.NewFlagSet("firstboot", flag.ContinueOnError)
 		boot := fs.String("boot", "/boot/firmware", "the boot partition")
 		state := fs.String("state", "/var/lib/squirrel/identity", "the root-only identity directory")
+		public := fs.String("public", "/var/lib/squirrel/unit.json", "where to publish the unit's public facts for the manager")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		b, src, err := provision.FirstBoot(*boot, *state, time.Now())
 		if err != nil {
+			return err
+		}
+		pub, err := b.Public()
+		if err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(pub, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*public, append(data, '\n'), 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("unit %s: identity %s\n", b.UnitID, src)

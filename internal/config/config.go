@@ -1,0 +1,291 @@
+// Package config holds a unit's desired state (decision S11): one versioned, schema-checked document that the
+// wizard and dashboard edit and the reconcilers apply. Secrets live in a separate store (see secrets.go), so the
+// document itself can be backed up to the owner's other units and shown in diagnostics.
+//
+// Writes are atomic (a temporary file, fsync, rename), every write bumps the document's revision, and an update
+// based on a stale revision is refused, so two editors can't silently overwrite each other.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+)
+
+// SchemaVersion is the document schema this code reads and writes. Older documents are migrated on load.
+const SchemaVersion = 1
+
+// Document is a unit's whole desired configuration. Fields are added by the tasks that need them.
+type Document struct {
+	Schema   int       `json:"schema"`
+	Revision int64     `json:"revision"`
+	Updated  time.Time `json:"updated"`
+
+	Unit         Unit         `json:"unit"`
+	Capabilities Capabilities `json:"capabilities"`
+	Network      Network      `json:"network"`
+	Updates      Updates      `json:"updates"`
+}
+
+// Unit is the unit's identity as the configuration sees it (the secrets are in the identity bundle).
+type Unit struct {
+	ID string `json:"id"`
+	// SetupComplete is false until the wizard finishes; the unit stays in setup mode until then.
+	SetupComplete bool `json:"setup_complete"`
+}
+
+// Capabilities are what the unit does (S01). A configured unit has at least one.
+type Capabilities struct {
+	SyncHub      bool `json:"sync_hub"`
+	BackupTarget bool `json:"backup_target"`
+}
+
+// Network is how the unit joins the owner's network.
+type Network struct {
+	// WiFiSSID is empty for Ethernet only. The Wi-Fi password is a secret ("network.wifi_password").
+	WiFiSSID string `json:"wifi_ssid,omitempty"`
+}
+
+// Updates are the automatic-update settings (S23).
+type Updates struct {
+	// AutoRestart restarts the unit in the maintenance window when an update needs it.
+	AutoRestart bool `json:"auto_restart"`
+	// RestartWindow is the local time the window opens, "HH:MM".
+	RestartWindow string `json:"restart_window"`
+}
+
+// Default returns the document for a unit that hasn't been set up yet.
+func Default(unitID string) *Document {
+	return &Document{
+		Schema:  SchemaVersion,
+		Unit:    Unit{ID: unitID},
+		Updates: Updates{AutoRestart: true, RestartWindow: "04:00"},
+	}
+}
+
+var hhmm = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+// Validate checks the document's invariants.
+func (d *Document) Validate() error {
+	var errs []error
+	if d.Schema != SchemaVersion {
+		errs = append(errs, fmt.Errorf("schema %d, want %d", d.Schema, SchemaVersion))
+	}
+	if d.Unit.ID == "" {
+		errs = append(errs, errors.New("unit.id is required"))
+	}
+	if d.Unit.SetupComplete && !d.Capabilities.SyncHub && !d.Capabilities.BackupTarget {
+		errs = append(errs, errors.New("a set-up unit needs at least one capability (sync hub or backup target)"))
+	}
+	if !hhmm.MatchString(d.Updates.RestartWindow) {
+		errs = append(errs, fmt.Errorf("updates.restart_window %q: want HH:MM", d.Updates.RestartWindow))
+	}
+	return errors.Join(errs...)
+}
+
+// clone deep-copies a document (it holds only values, so JSON round-tripping is enough and stays correct as fields
+// are added).
+func (d *Document) clone() *Document {
+	b, err := json.Marshal(d)
+	if err != nil {
+		panic(err)
+	}
+	var c Document
+	if err := json.Unmarshal(b, &c); err != nil {
+		panic(err)
+	}
+	return &c
+}
+
+// ErrStale means an update was based on an older revision than the stored one.
+var ErrStale = errors.New("configuration changed since it was read")
+
+// Store is the document on disk, with change notification.
+type Store struct {
+	path string
+
+	mu   sync.Mutex
+	doc  *Document
+	subs []func(*Document)
+}
+
+// Open loads the document at path, migrating it if it's older, or creates it from def if it doesn't exist.
+func Open(path string, def *Document) (*Store, error) {
+	s := &Store{path: path}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := def.Validate(); err != nil {
+			return nil, fmt.Errorf("default configuration: %w", err)
+		}
+		s.doc = def.clone()
+		s.doc.Updated = time.Now().UTC()
+		if err := s.write(s.doc); err != nil {
+			return nil, err
+		}
+		return s, nil
+	case err != nil:
+		return nil, err
+	}
+	doc, migrated, err := decode(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	s.doc = doc
+	if migrated {
+		// Keep the pre-migration file, then save the migrated document.
+		if err := os.WriteFile(path+fmt.Sprintf(".schema%d.bak", schemaOf(data)), data, 0o600); err != nil {
+			return nil, err
+		}
+		if err := s.write(doc); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+// Get returns a copy of the current document.
+func (s *Store) Get() *Document {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.doc.clone()
+}
+
+// Update applies fn to a copy of the document whose revision must still be baseRevision, validates the result, and
+// saves it. Subscribers are told after the write.
+func (s *Store) Update(baseRevision int64, fn func(*Document) error) (*Document, error) {
+	s.mu.Lock()
+	if baseRevision != s.doc.Revision {
+		s.mu.Unlock()
+		return nil, ErrStale
+	}
+	next := s.doc.clone()
+	if err := fn(next); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	next.Schema = SchemaVersion
+	next.Revision = s.doc.Revision + 1
+	next.Updated = time.Now().UTC()
+	if err := next.Validate(); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	if err := s.write(next); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	s.doc = next
+	subs := append([]func(*Document){}, s.subs...)
+	s.mu.Unlock()
+	for _, f := range subs {
+		f(next.clone())
+	}
+	return next.clone(), nil
+}
+
+// Subscribe registers fn to be called after every successful update (for example to trigger the reconcilers).
+func (s *Store) Subscribe(fn func(*Document)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.subs = append(s.subs, fn)
+}
+
+func (s *Store) write(d *Document) error {
+	data, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(s.path, append(data, '\n'), 0o600)
+}
+
+// migrations[n] upgrades a document from schema n to n+1, working on its raw JSON so old field shapes can be read.
+var migrations = map[int]func(map[string]any) error{}
+
+func schemaOf(data []byte) int {
+	var probe struct {
+		Schema int `json:"schema"`
+	}
+	_ = json.Unmarshal(data, &probe)
+	return probe.Schema
+}
+
+func decode(data []byte) (*Document, bool, error) {
+	from := schemaOf(data)
+	if from < 1 || from > SchemaVersion {
+		return nil, false, fmt.Errorf("unsupported configuration schema %d (this version reads up to %d)", from, SchemaVersion)
+	}
+	migrated := false
+	if from < SchemaVersion {
+		var raw map[string]any
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return nil, false, err
+		}
+		for v := from; v < SchemaVersion; v++ {
+			m, ok := migrations[v]
+			if !ok {
+				return nil, false, fmt.Errorf("no migration from schema %d", v)
+			}
+			if err := m(raw); err != nil {
+				return nil, false, fmt.Errorf("migrating from schema %d: %w", v, err)
+			}
+			raw["schema"] = v + 1
+		}
+		var err error
+		if data, err = json.Marshal(raw); err != nil {
+			return nil, false, err
+		}
+		migrated = true
+	}
+	var d Document
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil {
+		return nil, false, err
+	}
+	if err := d.Validate(); err != nil {
+		return nil, false, err
+	}
+	return &d, migrated, nil
+}
+
+func writeAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
