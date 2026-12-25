@@ -345,7 +345,7 @@ and in the encrypted configuration backup. Repository passwords are created late
 - **Factory:** flash, provision, print, pack, in a loop. No unit boots on the bench for its identity, and the station
   keeps no secrets: at most a public record of unit IDs and Syncthing device IDs for support.
 - **Self-built:** run it against the flashed card. A unit that boots without a bundle generates one itself and writes
-  the card (HTML) and a plain-text setup code to the boot partition, readable from any computer (resolves O5).
+  the card (HTML, and the same as plain text) to the boot partition, readable from any computer (resolves O5).
   Installed onto an existing Raspberry Pi OS (S22), the installer prints the setup code and the wizard is on the LAN.
 - **The wizard checks the owner has the card** (asks for the unit key's last characters) before encrypting a drive
   with a key derived from it.

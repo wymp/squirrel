@@ -11,12 +11,18 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Next
 
-1. **Task [0001](<./plan/Phase 001/tasks/0001/task.md>):** the Go layout (S24) and CI on every push.
-2. **Task [0066](<./plan/Phase 002/tasks/0066/task.md>):** the unit key and `squirrel-provision` (no hardware needed).
-3. **Spikes on a dev machine, in containers:** 0006 (HTTPS on any port), 0005 (Syncthing inside the dashboard), and
-   the working half of 0004 (relaying a target through the hub).
-4. **Hardware spikes** wait for the author's spare Pi 3 and Pi 4: 0002, 0003, 0004's Pi 3 measurements, 0007's
-   memory check, 0008, and 0023's cipher benchmark.
+1. **First release (needs the author; they'll run the ceremony themselves):** run the key ceremony in
+   [docs/maintainers/apt-signing.md](docs/maintainers/apt-signing.md) and set the three Actions secrets. Then enable
+   GitHub Pages ("GitHub Actions" source) and tag `v0.1.0` (task [0067](<./plan/Phase 002/tasks/0067/task.md>)).
+   Until then the release workflow has never run for real.
+2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
+   memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
+   of 0067 and 0014 on a real Raspberry Pi OS Lite.
+3. **No hardware needed, in rough order:** Syncthing on the hub (0029: a reconciler, the `squirrel-syncthing`
+   service, its API key in `config.Secrets`), restic and the backup runner (0031, 0035), the backup-target capability
+   with rest-server (0039), the dashboard and admin login (0027), the setup wizard's UI (0016), storage with loop
+   devices in privileged containers (0020, 0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts).
+   Each privileged step adds a helper operation (0012).
 
 ## Notes
 
@@ -31,7 +37,13 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
   back up to a target (S18), one owner per target (S17), and targets hold their repositories' passwords and prune
   them (S04).
 - **Spike credentials stay out of the repository**; `.gitignore` blocks env and key files as a backstop.
-- **Go toolchain:** if `go` isn't installed, use Docker's `golang:1.27` image (see `Makefile`).
+- **Go toolchain:** if `go` isn't installed, `scripts/go` uses Docker's `golang:1.27` image. `make check`, `make deb`,
+  `make deb-tools`, `make deb-keyring`; `test/apt-e2e.sh` installs and updates from a signed repository in
+  containers (also in CI). nfpm runs from Docker's `goreleaser/nfpm` image.
+- **Bundled tools:** pinned in `packaging/tools/`; the daily Tools workflow bumps them and cuts patch releases on its
+  own once a first release exists. Caddy uses squirrel's own DuckDNS adapter (`caddy-dns/duckdns` has no license).
+- **Proposed decisions built on as if accepted:** S11 (reconcilers), S13 (the helper), S25 (the unit key). The
+  author hasn't confirmed them yet.
 - **Working style:** the author prefers decisions asked one batch at a time, through the question tool when
   available. Decisions and their history go in `docs/decisions.md`, with a dated **History** line when one changes.
 - `scripts/provision.sh` is a 2023 stub, and `docs/history/original-notes.md` the original notes; both are kept for
@@ -39,4 +51,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-None yet.
+1. **S11, S13, S25:** the author asked for a detailed explanation of each before deciding (2026-12-25). Explained in
+   the session; waiting on their answer.
+
+Answered 2026-12-25: the package Maintainer stays the issues URL (no email). For 0026's own-domain test, the author
+provided a domain and DNS API access (details kept outside the repository).
