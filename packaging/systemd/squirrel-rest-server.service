@@ -17,7 +17,8 @@ ExecStartPre=+/usr/bin/install -d -o squirrel-restic -g squirrel-restic -m 0700 
 # only restic/<account>/ (S04, S20). Caddy fronts it at /restic/. The accounts are the manager's, in a directory
 # that's setgid squirrel-restic; a reload rereads them.
 ExecStart=/usr/libexec/squirrel/rest-server --path /srv/squirrel/data/restic --listen 127.0.0.1:8085 --append-only --private-repos --htpasswd-file /var/lib/squirrel/restic-auth/htpasswd
-ExecReload=/bin/kill -HUP $MAINPID
+# rest-server rereads its accounts on SIGHUP. systemctl sends it (as root, "+"), since kill(1) needs procps.
+ExecReload=+/usr/bin/systemctl kill --kill-whom=main --signal=SIGHUP squirrel-rest-server.service
 Restart=on-failure
 RestartSec=10s
 NoNewPrivileges=yes
