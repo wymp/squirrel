@@ -124,7 +124,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 		return reconcile.Outcome{Message: "off (not a backup target)"}, nil
 	}
 
-	sources := doc.Target.Active()
+	sources := doc.ServedSources()
 	for _, s := range sources {
 		if err := EnsureSecrets(r.Secrets, s.ID); err != nil {
 			return reconcile.Outcome{}, err

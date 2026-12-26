@@ -17,6 +17,7 @@ import (
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
@@ -591,5 +592,102 @@ func TestHubBackups(t *testing.T) {
 	}
 	if w := tt.do(post("/backups/destinations/"+dests[0].ID+"/remove", url.Values{}, sess)); w.Code != http.StatusSeeOther || len(tt.srv.Config.Get().Backups.Destinations) != 0 {
 		t.Errorf("remove target: %d", w.Code)
+	}
+}
+
+func TestSelfSource(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.SyncHub, d.Capabilities.BackupTarget = true, true
+		return nil
+	})
+	tt.srv.Backups = &fakeBackups{job: &backup.Job{}}
+	list := tt.do(req{method: "GET", path: "/backups", cookie: sess}).Body.String()
+	for _, want := range []string{"keeps its own backups on its drive", `href="/backups/sources/this-unit"`, "Back up now"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list lacks %q", want)
+		}
+	}
+	if strings.Contains(list, "/backups/sources/this-unit/revoke") {
+		t.Error("the unit's own source can be revoked")
+	}
+	page := tt.do(req{method: "GET", path: "/backups/sources/this-unit", cookie: sess})
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "own backups") || strings.Contains(page.Body.String(), "RESTIC_REPOSITORY") || strings.Contains(page.Body.String(), `name="retention"`) {
+		t.Errorf("self page %d:\n%s", page.Code, page.Body.String())
+	}
+	if w := tt.do(req{method: "GET", path: "/backups/sources/this-unit?download=env", cookie: sess}); strings.Contains(w.Body.String(), "RESTIC_PASSWORD") {
+		t.Error("the unit's own settings are offered")
+	}
+}
+
+// Pairing end to end: the hub makes a code, the target sends its offer through the hub's real handler, and the hub
+// ends up with a destination and the target with a source (task 0040).
+func TestPairing(t *testing.T) {
+	hub := newTester(t)
+	hub.srv.Pairing = &pairing.Hub{}
+	hub.h, _ = hub.srv.Handler()
+	hub.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	hubSess := sessionOf(hub.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	hub.srv.Config.Update(hub.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.SyncHub = true
+		return nil
+	})
+	hub.srv.Backups = &fakeBackups{job: &backup.Job{}}
+	srv := httptest.NewTLSServer(hub.h)
+	defer srv.Close()
+
+	tg := newTester(t)
+	tg.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	tgSess := sessionOf(tg.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	tg.srv.Config.Update(tg.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.BackupTarget = true
+		return nil
+	})
+	pair := func(code string) *httptest.ResponseRecorder {
+		return tg.do(post("/backups/pair", url.Values{"address": {srv.URL}, "code": {code}}, tgSess))
+	}
+	if w := pair(pairing.NewCode()); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "public address first") {
+		t.Fatalf("without a public address: %d", w.Code)
+	}
+	tg.srv.Config.Update(tg.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Public = config.Public{Name: "grandma.duckdns.org", DuckDNS: "grandma"}
+		return nil
+	})
+	if w := pair(pairing.NewCode()); w.Code != http.StatusBadGateway || len(tg.srv.Config.Get().Target.Sources) != 0 {
+		t.Fatalf("no code on the hub: %d, sources %v", w.Code, tg.srv.Config.Get().Target.Sources)
+	}
+
+	if w := hub.do(post("/backups/pairing", url.Values{}, hubSess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("make a code: %d", w.Code)
+	}
+	code, _, _ := hub.srv.Pairing.Current()
+	if page := hub.do(req{method: "GET", path: "/backups", cookie: hubSess}).Body.String(); !strings.Contains(page, code) {
+		t.Fatal("the code isn't shown")
+	}
+	if w := pair(code); w.Code != http.StatusSeeOther {
+		t.Fatalf("pair: %d\n%s", w.Code, w.Body.String())
+	}
+	srcs := tg.srv.Config.Get().Target.Sources
+	dests := hub.srv.Config.Get().Backups.Destinations
+	if len(srcs) != 1 || srcs[0].Kind != config.SourceHub || srcs[0].Name != unitID || len(dests) != 1 {
+		t.Fatalf("sources %+v, destinations %+v", srcs, dests)
+	}
+	d, s := dests[0], srcs[0]
+	if d.URL != "rest:https://grandma.duckdns.org/restic/"+s.ID+"/" || d.User != s.ID ||
+		hub.secrets[config.DestRepoSecret(d.ID)] != tg.secrets[config.SourceRepoSecret(s.ID)] ||
+		hub.secrets[config.DestRESTSecret(d.ID)] != tg.secrets[config.SourceRESTSecret(s.ID)] {
+		t.Errorf("destination %+v for source %+v", d, s)
+	}
+	if w := pair(code); w.Code != http.StatusBadGateway || len(tg.srv.Config.Get().Target.Sources) != 1 {
+		t.Errorf("a code worked twice: %d", w.Code)
+	}
+	// The endpoint needs no login and isn't a browser's: no Origin header, no cookie.
+	r := httptest.NewRequest("POST", pairing.Path, strings.NewReader(`{"sealed":"x"}`))
+	w := httptest.NewRecorder()
+	hub.h.ServeHTTP(w, r)
+	if w.Code != http.StatusGone {
+		t.Errorf("the endpoint without a code: %d", w.Code)
 	}
 }

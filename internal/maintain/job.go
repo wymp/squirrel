@@ -102,7 +102,7 @@ func (r *Reconciler) Name() string { return "maintenance" }
 // repositories are kept, and still pruned).
 func (r *Reconciler) Job(force bool) *Job {
 	job := &Job{Force: force}
-	for _, s := range r.Config().Target.Sources {
+	for _, s := range r.Config().KeptSources() {
 		pw, ok := r.Secrets.Get(config.SourceRepoSecret(s.ID))
 		if !ok || pw == "" {
 			continue

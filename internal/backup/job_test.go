@@ -100,3 +100,23 @@ func TestReconcilerJobAndSchedule(t *testing.T) {
 		t.Error("a set on a folder's own directory was accepted")
 	}
 }
+
+// A hub that's also a target backs up to itself, once the target side has given it its secrets (task 0036).
+func TestSelfDestination(t *testing.T) {
+	doc := config.Default("squirrel-0a1b2c3d")
+	doc.Capabilities.SyncHub, doc.Capabilities.BackupTarget = true, true
+	sec := secrets{}
+	r := &Reconciler{Config: func() *config.Document { return doc }, Secrets: sec}
+	if job, err := r.Job(context.Background()); err != nil || len(job.Destinations) != 0 {
+		t.Fatalf("before its secrets: %+v %v", job, err)
+	}
+	sec[config.SourceRESTSecret(config.SelfSourceID)], sec[config.SourceRepoSecret(config.SelfSourceID)] = "r", "p"
+	job, err := r.Job(context.Background())
+	if err != nil || len(job.Destinations) != 1 || job.Destinations[0].URL != "rest:http://127.0.0.1:8085/this-unit/" || job.Destinations[0].User != "this-unit" || job.Destinations[0].RepoPassword != "p" {
+		t.Fatalf("%+v %v", job, err)
+	}
+	doc.Capabilities.BackupTarget = false
+	if job, _ := r.Job(context.Background()); len(job.Destinations) != 0 {
+		t.Errorf("not a target any more: %+v", job.Destinations)
+	}
+}

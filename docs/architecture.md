@@ -277,10 +277,13 @@ The backup model (S04–S07, S17, S18, S20):
 
 ## 9. Backup targets
 
-- **Pairing a hub:** **Add backup target** on the hub creates a one-time code. The target's wizard (or dashboard)
-  takes the hub's address and the code. They exchange: tunnel credentials if the target needs relaying, and the
-  rest-server account the hub will use. The hub creates its repository on the target and sends its password; each
-  set's retention travels with its snapshots (§8).
+- **Pairing a hub** (task 0040): **Pair a target** on the hub creates a one-time code (80 bits, 15 minutes, one
+  use). The target's wizard (or dashboard) takes the hub's address and the code, makes the hub an account and a
+  repository, and sends them to the hub, sealed with a key derived from the code, so the exchange needs no trusted
+  certificate and a relay can't read or forge it. Tunnel credentials will join the exchange for relayed targets
+  (0041). Each set's retention travels with its snapshots (§8).
+- **Hub and target on one unit** (task 0036): the unit is a source of its own target (`this-unit`), backing up
+  locally through rest-server under the same append-only rules.
 - **Pairing a restic client:** **Add a computer** on the target (or on the owner's hub, for a relayed target) creates
   the client's repository and access, and shows a ready-to-use connection: repository URL, rest-server credentials and
   repository password, as an environment file, plus an example schedule (a systemd timer, cron line or Windows task).

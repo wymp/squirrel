@@ -176,6 +176,44 @@ func (t Target) Active() []Source {
 	return out
 }
 
+// SelfSourceID is the source a unit that's both a hub and a target backs itself up as (task 0036): never configured,
+// it exists while both capabilities are on.
+const SelfSourceID = "this-unit"
+
+// selfSource is the unit's own source on its own target.
+var selfSource = Source{ID: SelfSourceID, Name: "This unit", Kind: SourceHub}
+
+// HasSelfSource reports whether the unit backs itself up to its own target: it's both a hub and a target.
+func (d *Document) HasSelfSource() bool { return d.Capabilities.SyncHub && d.Capabilities.BackupTarget }
+
+// ServedSources are the sources rest-server serves: the active ones, and the unit itself if it's also a hub.
+func (d *Document) ServedSources() []Source {
+	out := d.Target.Active()
+	if d.HasSelfSource() {
+		out = append([]Source{selfSource}, out...)
+	}
+	return out
+}
+
+// KeptSources are all the sources with a repository here, revoked ones included, and the unit itself.
+func (d *Document) KeptSources() []Source {
+	out := append([]Source(nil), d.Target.Sources...)
+	if d.HasSelfSource() {
+		out = append([]Source{selfSource}, out...)
+	}
+	return out
+}
+
+// TargetSource finds a kept source by ID, the unit itself included; nil if there's none.
+func (d *Document) TargetSource(id string) *Source {
+	for _, s := range d.KeptSources() {
+		if s.ID == id {
+			return &s
+		}
+	}
+	return nil
+}
+
 // NewSourceID makes an ID from the owner's label and a random suffix: readable in logs and on the drive, and never
 // reused.
 func NewSourceID(name string) string {
@@ -216,7 +254,7 @@ func (t Target) check() error {
 		switch {
 		case !sourceID.MatchString(s.ID):
 			return fmt.Errorf("source ID %q", s.ID)
-		case seen[s.ID]:
+		case seen[s.ID] || s.ID == SelfSourceID:
 			return fmt.Errorf("source ID %q is used twice", s.ID)
 		case s.Kind != SourceClient && s.Kind != SourceHub:
 			return fmt.Errorf("source %s: kind %q", s.ID, s.Kind)

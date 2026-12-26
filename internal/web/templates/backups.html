@@ -13,12 +13,14 @@
     <input id="time" name="time" type="time" value="{{if .Doc.Backups.Time}}{{.Doc.Backups.Time}}{{else}}02:30{{end}}" required>
     <button type="submit" class="secondary-plain">Save</button>
   </form>
-  {{if .Doc.Backups.Destinations}}
+  {{if or .Doc.Backups.Destinations .Target}}
   <form method="post" action="/backups/now"><button type="submit">Back up now</button></form>
   {{end}}
 </section>
 <section class="card">
   <h2>Targets</h2>
+  {{if .Target}}<p>This unit: it's also a backup target, so it keeps its own backups on its drive, maintained like any
+  other source's.</p>{{end}}
   {{if .Doc.Backups.Destinations}}
   <table>
     <tbody>
@@ -29,13 +31,31 @@
     </tbody>
   </table>
   <p class="hint">Removing a target stops new backups to it; what's there stays.</p>
-  {{else}}
+  {{else if not .Target}}
   <p>No backup target yet: this hub's data isn't backed up.</p>
+  {{else}}
+  <p class="hint">A copy on the same unit doesn't survive losing it: add a target somewhere else too.</p>
   {{end}}
-  <details{{if not .Doc.Backups.Destinations}} open{{end}}>
-    <summary>Add a target</summary>
+  <details id="pairing"{{if or .PairCode (not .Doc.Backups.Destinations)}} open{{end}}>
+    <summary>Pair a target</summary>
+    {{if .PairCode}}
+    <p>On the target, open Backups → Pair with a hub, and enter:</p>
+    <dl class="pairing">
+      <dt>The hub's address</dt><dd>{{if .PairAddress}}<code>{{.PairAddress}}</code>{{else}}this hub's IP address on your
+      network (or give it a public address: Settings → Public address){{end}}</dd>
+      <dt>The code</dt><dd><code class="code">{{.PairCode}}</code> (works once, until {{local .PairExpires}})</dd>
+    </dl>
+    <form method="post" action="/backups/pairing/cancel" class="inline"><button type="submit" class="secondary-plain small">Cancel</button></form>
+    {{else}}
+    <p class="hint">The target needs a public address of its own (on the target: Settings → Public address) so this
+    hub can reach it.</p>
+    <form method="post" action="/backups/pairing"><button type="submit">Make a pairing code</button></form>
+    {{end}}
+  </details>
+  <details>
+    <summary>Or paste a target's settings</summary>
     <p class="hint">On the target, open Backups → Add a computer, name it after this hub, and paste the settings it
-    gives here. The target needs a public address (Settings → Public address) for now.</p>
+    gives here. This also works with any restic rest-server.</p>
     <form method="post" action="/backups/destinations">
       <label for="dname">Name</label>
       <input id="dname" name="name" placeholder="Grandma's" maxlength="64" required>
@@ -112,7 +132,7 @@
         <td>{{if .Known}}{{.Status.Snapshots}}{{end}}</td>
         <td>{{with .Maint}}{{if .Size}}{{size .Size}}{{end}}{{end}}</td>
         <td>{{with .Maint}}{{if .Err}}{{if .Waiting}}Waiting: {{else}}Problem: {{end}}{{.Err}}{{else if not .Checked.IsZero}}Checked {{since .Checked}} ago{{else}}Not yet{{end}}{{else}}Not yet{{end}}</td>
-        <td>{{if not .Revoked}}<form method="post" action="/backups/sources/{{.ID}}/revoke" class="inline"><button type="submit" class="secondary small">Revoke</button></form>{{end}}</td>
+        <td>{{if not (or .Revoked (eq .ID "this-unit"))}}<form method="post" action="/backups/sources/{{.ID}}/revoke" class="inline"><button type="submit" class="secondary small">Revoke</button></form>{{end}}</td>
       </tr>
       {{with .Maint}}{{range .Shrunk}}
       <tr class="bad"><td colspan="6">Its newest backup of <code>{{.}}</code> is far smaller than the one before. If files weren't
@@ -146,6 +166,17 @@
     <label for="name" class="visually-hidden">Name</label>
     <input id="name" name="name" placeholder="Name, like “Sam's laptop”" maxlength="64" required>
     <button type="submit">Add</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Pair with a hub</h2>
+  <p class="hint">On the hub, open Backups → Pair a target → Make a pairing code, then enter what it shows.</p>
+  <form method="post" action="/backups/pair">
+    <label for="haddr">The hub's address</label>
+    <input id="haddr" name="address" placeholder="home.duckdns.org:8443" required spellcheck="false" autocomplete="off">
+    <label for="hcode">The code</label>
+    <input id="hcode" name="code" placeholder="ABCD-EFGH-JKMN-PQRS" required spellcheck="false" autocomplete="off" maxlength="24">
+    <button type="submit">Pair</button>
   </form>
 </section>
 {{end}}

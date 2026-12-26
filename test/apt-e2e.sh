@@ -139,13 +139,14 @@ step "a backup target: a computer added in the dashboard backs up with plain res
 in_unit 'systemctl stop squirrel-manager &&
   sed -i "s/\"backup_target\": false/\"backup_target\": true/" /var/lib/squirrel/manager/config.json &&
   systemctl start squirrel-manager'
-for _ in $(seq 30); do grep -q '"Message":"serving 0 sources' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+# A hub already, so it serves itself (task 0036).
+for _ in $(seq 30); do grep -q '"Message":"serving 1 source' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
 grep -qx active <<<"$(out 'systemctl is-active squirrel-rest-server')" || { out 'journalctl -u squirrel-rest-server -n 20'; fail "rest-server isn't running"; }
 # Caddy restarts to add the /restic/ route; wait until rest-server answers through it (401: it wants an account).
 for _ in $(seq 30); do grep -q "^401" <<<"$(via "https://$id.local/restic/")" && break; sleep 1; done
 src="$(via "-d name=e2e+laptop https://$id.local/backups/sources" | sed -n 's|^303 .*/backups/sources/||p')"
 [ -n "$src" ] || fail "couldn't add a computer"
-for _ in $(seq 30); do grep -q '"Message":"serving 1 source' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+for _ in $(seq 30); do grep -q '"Message":"serving 2 sources' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
 in_unit "grep -q ' $id.local' /etc/hosts || echo '127.0.0.1 $id.local' >> /etc/hosts"
 # The page's instructions, as an owner would follow them.
 in_unit "mkdir -p /root/.config/squirrel &&
@@ -175,18 +176,26 @@ for _ in $(seq 20); do in_unit 'test -e /srv/squirrel/data/sync/Docs/.stfolder' 
 # shellcheck disable=SC2016 # expands inside the unit
 in_unit 'for i in 1 2 3; do echo "doc $i" > /srv/squirrel/data/sync/Docs/doc$i.txt; done
   chown squirrel-syncthing: /srv/squirrel/data/sync/Docs/doc*.txt && chmod 0640 /srv/squirrel/data/sync/Docs/doc*.txt'
-# This unit is also a target: the hub backs up to it like any source, with an account made on the Backups page.
-hubsrc="$(via "-d name=this+hub https://$id.local/backups/sources" | sed -n 's|^303 .*/backups/sources/||p')"
-for _ in $(seq 30); do grep -q '"Message":"serving 1 source' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
-in_unit "curl -sfk -b /tmp/jar 'https://$id.local/backups/sources/$hubsrc?download=env' |
-  sed -e 's|^RESTIC_REPOSITORY=.*|RESTIC_REPOSITORY=rest:http://127.0.0.1:8085/$hubsrc/|' -e '/RESTIC_CACERT/d' > /root/hub.env"
-grep -q "^303" <<<"$(via "--data-urlencode name=Itself --data-urlencode settings@/root/hub.env https://$id.local/backups/destinations")" \
-  || fail "couldn't add the target to the hub"
+# This unit is also a target, so it backs up to itself as a source like any other (task 0036): no setup needed.
+hubsrc=this-unit
+grep -q "keeps its own backups" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")" \
+  || fail "the hub doesn't back up to itself"
+# Its settings, for checking the repository from outside below (as root, from the manager's secrets).
+# shellcheck disable=SC2016 # expands inside the unit
+in_unit 'sec() { sed -n "s/^ *\"target\.this-unit\.$1\": \"\(.*\)\",\?$/\1/p" /var/lib/squirrel/manager/secrets.json; }
+  printf "RESTIC_REPOSITORY=rest:http://127.0.0.1:8085/this-unit/\nRESTIC_REST_USERNAME=this-unit\nRESTIC_REST_PASSWORD=%s\nRESTIC_PASSWORD=%s\n" \
+    "$(sec rest_password)" "$(sec repo_password)" > /root/hub.env'
 grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/now")" || fail "couldn't start a backup"
 for _ in $(seq 60); do grep -q '"snapshot"' <<<"$(out 'cat /var/lib/squirrel/backup/history.jsonl')" && break; sleep 1; done
 grep -q '"set":"folder-docs-0001".*"snapshot"' <<<"$(out 'cat /var/lib/squirrel/backup/history.jsonl')" \
   || { out 'journalctl -u squirrel-backup -n 20'; fail "the folder wasn't backed up"; }
 grep -q " files, " <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")" || fail "the run isn't on the Backups page"
+# Pairing (task 0040): the endpoint a target's manager calls is reachable through Caddy without a login or an Origin
+# (410: no code waiting), and a code made in the dashboard shows there.
+grep -q "^410" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -o /dev/null -w '%{http_code}' -d '{\"sealed\":\"x\"}' https://$id.local/api/pair")" \
+  || fail "the pairing endpoint isn't reachable for a target"
+grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/pairing")" || fail "couldn't make a pairing code"
+grep -qE '<code class="code">[A-Z0-9]{4}-' <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")" || fail "no pairing code shown"
 echo "ok: the hub backs a Syncthing folder up from the dashboard, as an unprivileged service in Syncthing's group"
 
 step "the target maintains its repositories on the drive: each set's retention, the floor, a check"

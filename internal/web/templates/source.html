@@ -1,9 +1,13 @@
 {{define "content"}}
 <p><a href="/backups">← Backups</a></p>
 <h1>{{.Source.Name}}</h1>
-{{if .Source.Revoked}}
+{{if .Self}}
+<section class="card"><p>This unit's own backups, kept on its own drive like any other source's (it's both a sync hub
+and a backup target). Its sets and schedule are on the Backups page.</p></section>
+{{else if .Source.Revoked}}
 <section class="card"><p>Revoked: it can't connect any more. Its backups are kept on this unit.</p></section>
-{{else}}
+{{end}}
+{{if not (or .Self .Source.Revoked)}}
 <section class="card">
   <h2>Connect it</h2>
   <ol>
@@ -24,6 +28,12 @@
   <p class="hint">On Linux, a systemd timer (on macOS or Windows, see restic's documentation for a scheduled task):</p>
   <pre>{{.Conn.Timer}}</pre>
 </section>
+<section class="card">
+  <h2>Keep the repository password safe</h2>
+  <p>Your backups can't be read without it. This unit keeps a copy, but keep the settings file somewhere safe as
+  well (a password manager is good): if this unit is ever lost, it's what opens your backups.</p>
+</section>
+{{end}}
 <section class="card">
   <h2>Backups kept</h2>
   {{with .Row}}{{with .Maint}}
@@ -55,10 +65,4 @@
   <p class="hint">A hub sends each set's policy with its backups; this unit applies it at the next maintenance.</p>
   {{end}}
 </section>
-<section class="card">
-  <h2>Keep the repository password safe</h2>
-  <p>Your backups can't be read without it. This unit keeps a copy, but keep the settings file somewhere safe as
-  well (a password manager is good): if this unit is ever lost, it's what opens your backups.</p>
-</section>
-{{end}}
 {{end}}

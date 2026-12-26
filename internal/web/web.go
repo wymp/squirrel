@@ -24,6 +24,7 @@ import (
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
@@ -70,6 +71,9 @@ type Server struct {
 	History func(n int) ([]backup.Result, error)
 	// Maintenance is the target's maintenance reconciler; nil on units without one.
 	Maintenance MaintenanceControl
+	// Pairing holds the hub's pairing code; PairClient is how a target reaches a hub (nil: the default).
+	Pairing    *pairing.Hub
+	PairClient *http.Client
 }
 
 // Handler returns the dashboard's routes.
@@ -104,6 +108,13 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /backups/sources/{id}/retention", s.requireLogin(http.HandlerFunc(s.sourceRetention)))
 	mux.Handle("POST /backups/maintenance", s.requireLogin(http.HandlerFunc(s.maintenanceNow)))
 	mux.Handle("POST /backups/maintenance/time", s.requireLogin(http.HandlerFunc(s.maintenanceTime)))
+	mux.Handle("POST /backups/pairing", s.requireLogin(http.HandlerFunc(s.startPairing)))
+	mux.Handle("POST /backups/pairing/cancel", s.requireLogin(http.HandlerFunc(s.cancelPairing)))
+	mux.Handle("POST /backups/pair", s.requireLogin(http.HandlerFunc(s.pairWithHub)))
+	if s.Pairing != nil {
+		// Called by a target's manager, not a browser: no login and no cookies; the code authenticates it.
+		mux.Handle("POST "+pairing.Path, s.Pairing.Handler(s.acceptPairing))
+	}
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
@@ -138,7 +149,8 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Cache-Control", "no-store")
-		if !safeMethod(r.Method) && !sameOrigin(r) {
+		// The pairing endpoint uses no cookies, so there's nothing for another site to ride on.
+		if !safeMethod(r.Method) && !sameOrigin(r) && r.URL.Path != pairing.Path {
 			http.Error(w, "cross-site request refused", http.StatusForbidden)
 			return
 		}
@@ -302,7 +314,12 @@ type pageData struct {
 	Conn    *connection
 	Maint   *maintain.State
 	// A source's page.
-	Row          *sourceRow
+	Row  *sourceRow
+	Self bool // the unit's own backups, on its own target
+	// Pairing: the hub's waiting code.
+	PairCode     string
+	PairExpires  time.Time
+	PairAddress  string // the hub's public address, for the target to reach it
 	SetPolicies  []maintain.SetRun
 	ClientPolicy *restic.Policy
 	// A hub's backups.

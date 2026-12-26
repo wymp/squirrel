@@ -26,6 +26,8 @@ const (
 	Unit        = "squirrel-backup.service"
 	JobFile     = "/var/lib/squirrel/backup-job/job.json"
 	HistoryFile = "/var/lib/squirrel/backup/history.jsonl"
+	// SelfURL is the unit's own rest-server repository for its own backups (task 0036).
+	SelfURL = "http://127.0.0.1:8085/" + config.SelfSourceID + "/"
 	// FolderMarker is Syncthing's folder marker, a folder set's marker (S05, S07).
 	FolderMarker = ".stfolder"
 )
@@ -178,6 +180,16 @@ func (r *Reconciler) Job(ctx context.Context) (*Job, error) {
 	}
 	for _, s := range b.Sets {
 		job.Sets = append(job.Sets, Set{ID: s.ID, Name: s.Name, Path: filepath.Clean(s.Path), Policy: PolicyFor(s.Retention)})
+	}
+	// A unit that's also a target backs up to itself, locally, as a source like any other (task 0036). The target
+	// reconciler, which runs first, gives it its secrets.
+	if doc.HasSelfSource() {
+		rest, _ := r.Secrets.Get(config.SourceRESTSecret(config.SelfSourceID))
+		repo, _ := r.Secrets.Get(config.SourceRepoSecret(config.SelfSourceID))
+		if rest != "" && repo != "" {
+			job.Destinations = append(job.Destinations, JobDest{ID: config.SelfSourceID, Name: "This unit",
+				URL: "rest:" + SelfURL, User: config.SelfSourceID, RESTPassword: rest, RepoPassword: repo})
+		}
 	}
 	for _, d := range b.Destinations {
 		rest, _ := r.Secrets.Get(config.DestRESTSecret(d.ID))

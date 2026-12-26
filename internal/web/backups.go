@@ -38,6 +38,8 @@ func (s *Server) backupsPage(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Query().Get("started") != "":
 		d.Notice = "Backup started. Results show below as each set finishes."
+	case r.URL.Query().Get("paired") != "":
+		d.Notice = "Paired: the hub backs up here from its next run."
 	case r.URL.Query().Get("maintaining") != "":
 		d.Notice = "Maintenance started. It can take a while on big repositories; results show below."
 	}
@@ -88,20 +90,21 @@ func (s *Server) renderBackupsError(w http.ResponseWriter, r *http.Request, stat
 // sourcePage shows how to connect a computer. It shows secrets, so it's never cached.
 func (s *Server) sourcePage(w http.ResponseWriter, r *http.Request) {
 	doc := s.Config.Get()
-	src := doc.Target.Source(r.PathValue("id"))
+	src := doc.TargetSource(r.PathValue("id"))
 	if src == nil {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	self := src.ID == config.SelfSourceID
 	conn := s.connection(doc, src)
-	if r.URL.Query().Get("download") == "env" && !src.Revoked {
+	if r.URL.Query().Get("download") == "env" && !src.Revoked && !self {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="squirrel-%s.env"`, src.ID))
 		fmt.Fprint(w, conn.EnvFile)
 		return
 	}
-	d := pageData{Title: src.Name, Nav: "backups", Doc: doc, Source: src, Conn: conn}
+	d := pageData{Title: src.Name, Nav: "backups", Doc: doc, Source: src, Conn: conn, Self: self}
 	rows, _ := s.targetRows(doc)
 	for i := range rows {
 		if rows[i].ID == src.ID {
@@ -112,7 +115,7 @@ func (s *Server) sourcePage(w http.ResponseWriter, r *http.Request) {
 		d.SetPolicies = d.Row.Maint.Sets
 	}
 	// A repository with hub sets in it follows their policies; otherwise the one set here applies.
-	if len(d.SetPolicies) == 0 || d.SetPolicies[0].Set == "" {
+	if !self && (len(d.SetPolicies) == 0 || d.SetPolicies[0].Set == "") {
 		d.SetPolicies = nil
 		p := maintain.ClientPolicy(src.Retention)
 		d.ClientPolicy = &p

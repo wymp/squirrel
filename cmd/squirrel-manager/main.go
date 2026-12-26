@@ -23,6 +23,7 @@ import (
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -144,6 +145,7 @@ func main() {
 		TargetStatus: targetRec.Status,
 		Backups:      backups,
 		Maintenance:  maintenance,
+		Pairing:      &pairing.Hub{},
 		History: func(n int) ([]backup.Result, error) {
 			return backup.ReadHistory(*backupHistory, n)
 		},

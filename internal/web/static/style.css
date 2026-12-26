@@ -49,6 +49,8 @@ nav.sub { max-width: 26rem; margin: 0 auto 1rem; gap: 1.25rem; }
 .state.bad { border-color: var(--bad); color: var(--bad); }
 button.secondary { background: none; color: var(--bad); border: 1px solid var(--line); margin-left: .5rem; }
 code { font-size: .9em; overflow-wrap: anywhere; }
+code.code { font-size: 1.3em; letter-spacing: .08em; overflow-wrap: normal; }
+dl.pairing { margin: .6rem 0 1rem; }
 ul { padding-left: 1.2rem; margin: 0; }
 li + li { margin-top: .5rem; }
 pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .75rem; overflow-x: auto; font-size: .85rem; }

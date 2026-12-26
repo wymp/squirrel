@@ -72,6 +72,7 @@ func (s *Server) hubData(ctx context.Context, d *pageData) {
 				names["set:"+x.ID] = x.Name
 			}
 		}
+		names["dest:"+config.SelfSourceID] = "This unit"
 		for _, x := range d.Doc.Backups.Destinations {
 			names["dest:"+x.ID] = x.Name
 		}
@@ -86,6 +87,10 @@ func (s *Server) hubData(ctx context.Context, d *pageData) {
 			}
 			d.History = append(d.History, row)
 		}
+	}
+	if s.Pairing != nil {
+		d.PairCode, d.PairExpires, _ = s.Pairing.Current()
+		d.PairAddress = strings.TrimPrefix(d.Doc.Public.URL(), "https://")
 	}
 	if results, _ := s.Results(); results != nil {
 		if res, ok := results["backups"]; ok {

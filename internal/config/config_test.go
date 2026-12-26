@@ -215,6 +215,20 @@ func TestTargetSources(t *testing.T) {
 	if len(tg.Active()) != 1 || tg.Source("old-000000") == nil || tg.Source("nope") != nil {
 		t.Error("Active/Source")
 	}
+	// A hub and target serves itself too (task 0036); the ID is reserved.
+	d := Default("squirrel-0a1b2c3d")
+	d.Target = tg
+	if len(d.ServedSources()) != 1 || len(d.KeptSources()) != 2 || d.TargetSource(SelfSourceID) != nil {
+		t.Error("a target alone has no self source")
+	}
+	d.Capabilities.SyncHub, d.Capabilities.BackupTarget = true, true
+	if s := d.ServedSources(); len(s) != 2 || s[0].ID != SelfSourceID || s[0].Kind != SourceHub || len(d.KeptSources()) != 3 || d.TargetSource(SelfSourceID) == nil {
+		t.Errorf("hub and target: %+v", s)
+	}
+	d.Target.Sources = append(d.Target.Sources, Source{ID: SelfSourceID, Name: "x", Kind: SourceClient})
+	if d.Validate() == nil {
+		t.Error("a configured source took the reserved ID")
+	}
 }
 
 func TestPublicURL(t *testing.T) {

@@ -30,7 +30,7 @@ func (s *Server) targetRows(doc *config.Document) ([]sourceRow, *maintain.State)
 		st, _ = s.Maintenance.State()
 	}
 	var rows []sourceRow
-	for _, src := range doc.Target.Sources {
+	for _, src := range doc.KeptSources() {
 		row := sourceRow{Source: src}
 		row.Status, row.Known = status[src.ID]
 		if st != nil {
