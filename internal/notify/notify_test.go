@@ -115,7 +115,7 @@ func TestNtfyAndWebhook(t *testing.T) {
 	if m["status"] != "resolved" || m["key"] != "k" || m["unit"] != "squirrel-0a1b2c3d" {
 		t.Errorf("webhook: %s", bodies[1])
 	}
-	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "nope", 403) }))
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "nope", http.StatusForbidden) }))
 	defer bad.Close()
 	if err := (Webhook{URL: bad.URL}).Send(context.Background(), "u", a); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("a refused webhook: %v", err)
