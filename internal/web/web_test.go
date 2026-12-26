@@ -896,6 +896,24 @@ func (f *fakeStorage) Prepare(_ context.Context, device, suffix string) error {
 	return nil
 }
 
+func (f *fakeStorage) Add(_ context.Context, device, mode, suffix string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.prepared = append(f.prepared, "add "+device+" "+mode+" "+suffix)
+	f.status.Drives = append(f.status.Drives, storage.MemberStatus{Member: storage.Member{Model: "Second"}, Present: true})
+	if mode == storage.ModeMirror {
+		f.status.Mode, f.status.Synced = storage.ModeMirror, 42
+	}
+	return nil
+}
+
+func (f *fakeStorage) AllowDegraded(context.Context) error {
+	f.prepared = append(f.prepared, "degraded")
+	f.status.Degraded, f.status.Problem = true, ""
+	return nil
+}
+
 func TestStorage(t *testing.T) {
 	tt := newTester(t)
 	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
@@ -930,9 +948,38 @@ func TestStorage(t *testing.T) {
 	if !strings.Contains(page, "The drive is ready") || !strings.Contains(page, "Expansion HDD (NAAB1)") || strings.Contains(page, "Erase and use") {
 		t.Errorf("after preparing:\n%s", page)
 	}
+	// Adding a drive: the empty one is offered, for space or a mirror.
+	fs.drives[1].State = storage.DriveMember
+	page = tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String()
+	if !strings.Contains(page, `action="/settings/storage/add"`) || !strings.Contains(page, `value="/dev/sdb"`) || strings.Contains(page, `value="/dev/sda"`) {
+		t.Errorf("adding:\n%s", page)
+	}
+	if w := tt.do(post("/settings/storage/add", url.Values{"device": {"/dev/sdb"}, "erase": {"yes"}, "key_suffix": {"ABCD"}}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("no mode: %d", w.Code)
+	}
+	w = tt.do(post("/settings/storage/add", url.Values{"device": {"/dev/sdb"}, "mode": {"mirror"}, "erase": {"yes"}, "key_suffix": {"ABCD"}}, sess))
+	if w.Code != http.StatusSeeOther || fs.prepared[len(fs.prepared)-1] != "add /dev/sdb mirror ABCD" {
+		t.Fatalf("add a mirror: %d %v", w.Code, fs.prepared)
+	}
+	page = tt.do(req{method: "GET", path: w.Header().Get("Location"), cookie: sess}).Body.String()
+	if !strings.Contains(page, "42% done") || !strings.Contains(page, "copying the data onto it") || strings.Contains(page, `action="/settings/storage/add"`) {
+		t.Errorf("after adding a mirror:\n%s", page)
+	}
+	// Half the mirror missing: the owner may carry on with the other.
+	fs.status.Synced = 100
 	fs.status.Problem, fs.status.Drives[0].Present = "a drive is missing: Expansion HDD (NAAB1)", false
-	if page := tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String(); !strings.Contains(page, "missing</td>") || !strings.Contains(page, "Problem: a drive is missing") {
+	page = tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String()
+	if !strings.Contains(page, "missing</td>") || !strings.Contains(page, "Problem: a drive is missing") || !strings.Contains(page, "Start without it") {
 		t.Errorf("a missing drive:\n%s", page)
+	}
+	if w := tt.do(post("/settings/storage/degraded", url.Values{}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("unconfirmed: %d", w.Code)
+	}
+	if w := tt.do(post("/settings/storage/degraded", url.Values{"confirm": {"yes"}}, sess)); w.Code != http.StatusSeeOther || fs.prepared[len(fs.prepared)-1] != "degraded" {
+		t.Errorf("degraded: %d", w.Code)
+	}
+	if page := tt.do(req{method: "GET", path: "/settings/storage?degraded=1", cookie: sess}).Body.String(); !strings.Contains(page, "running on one drive") || strings.Contains(page, "Start without it") {
+		t.Errorf("degraded page:\n%s", page)
 	}
 }
 

@@ -35,9 +35,12 @@
 {{define "storagecard"}}
   {{if .StorageErr}}<p class="state bad">{{.StorageErr}}</p>
   {{else if .Pool.Prepared}}
-  <p class="state{{if .Pool.Problem}} bad{{end}}">{{if .Pool.Problem}}Problem: {{.Pool.Problem}}. Syncthing, backups and the
-  backup target stay stopped until it's fixed: nothing is lost, and nothing is written to the SD card instead.{{else}}The data
-  volume is mounted: {{size .Pool.Free}} free of {{size .Pool.Size}}.{{end}}</p>
+  <p class="state{{if or .Pool.Problem .Pool.Degraded}} bad{{end}}">{{if .Pool.Problem}}Problem: {{.Pool.Problem}}.{{if not .Pool.Mounted}} Syncthing,
+  backups and the backup target stay stopped until it's fixed: nothing is lost, and nothing is written to the SD card
+  instead.{{end}}{{else}}The data volume is mounted: {{size .Pool.Free}} free of {{size .Pool.Size}}.{{end}}
+  {{if eq .Pool.Mode "mirror"}}{{if .Pool.Degraded}}The mirror is running on one drive.{{else if .Pool.Mounted}}{{if lt .Pool.Synced 100.0}}The
+  mirror is copying onto the new drive: {{printf "%.0f" .Pool.Synced}}% done.{{else}}Mirrored: either drive can fail without
+  losing anything.{{end}}{{end}}{{end}}</p>
   <table>
     <tbody>
     {{range .Pool.Drives}}
@@ -47,6 +50,41 @@
   </table>
   <p class="hint">Every drive is encrypted with a key made from the unit key on your card: the unit unlocks it on its
   own, and any Linux computer opens it with the card.</p>
+  {{if .Pool.CanDegrade}}
+  <form method="post" action="/settings/storage/degraded">
+    <h2>Carry on without the missing drive</h2>
+    <p>The other drive has a full copy. Running on it alone works, but one more failure then loses the data.</p>
+    <label><input type="checkbox" name="confirm" value="yes" required class="inline"> Run on one drive until the other is back</label>
+    <button type="submit" class="secondary-plain">Start without it</button>
+  </form>
+  {{end}}
+  {{$any := false}}{{range .Drives}}{{if .Preparable}}{{$any = true}}{{end}}{{end}}
+  {{if $any}}
+  <form method="post" action="/settings/storage/add">
+    <h2>Add a drive</h2>
+    <fieldset class="choices">
+      <legend class="visually-hidden">The drive</legend>
+      {{range .Drives}}{{if .Preparable}}
+      <label><input type="radio" name="device" value="{{.Path}}" required>
+        <span><strong>{{if .Model}}{{.Model}}{{else}}{{.Path}}{{end}}</strong>, {{size .Size}}{{if eq .State "data"}}. It has data on it: {{.Detail}}.{{end}}</span></label>
+      {{end}}{{end}}
+    </fieldset>
+    <fieldset class="choices">
+      <legend>What for</legend>
+      <label><input type="radio" name="mode" value="space" required>
+        <span><strong>More space</strong>: its space adds to the volume. Losing any one drive then loses the volume:
+        your backups elsewhere are what protect it.</span></label>
+      <label><input type="radio" name="mode" value="mirror">
+        <span><strong>Protect against a drive failure</strong>: a mirror, with a full copy on the new drive, which must be
+        at least as big as the volume ({{size .Pool.Size}}). The space stays the same.</span></label>
+    </fieldset>
+    <p class="hint">A second drive needs its own power supply or a powered USB hub: the Raspberry Pi can't power two.</p>
+    <label><input type="checkbox" name="erase" value="yes" required class="inline"> Erase everything on it</label>
+    <label for="add_key_suffix">The last 4 characters of the unit key</label>
+    <input id="add_key_suffix" name="key_suffix" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
+    <button type="submit">Erase and add this drive</button>
+  </form>
+  {{end}}
   {{else}}
   <p class="hint">Your data lives on a drive, encrypted with a key made from the unit key on your card. The unit unlocks
   it on its own when it starts; any Linux computer opens it with the card.</p>

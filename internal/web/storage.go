@@ -13,6 +13,8 @@ type Storage interface {
 	Drives(ctx context.Context) ([]storage.Drive, error)
 	Status(ctx context.Context) (*storage.Status, error)
 	Prepare(ctx context.Context, device, keySuffix string) error
+	Add(ctx context.Context, device, mode, keySuffix string) error
+	AllowDegraded(ctx context.Context) error
 }
 
 // storageData fills in the pool's state and the attached drives.
@@ -28,7 +30,8 @@ func (s *Server) storageData(ctx context.Context, d *pageData) {
 		return
 	}
 	d.Pool = st
-	if !st.Prepared {
+	// Drives to prepare, or to add once the pool is up.
+	if !st.Prepared || (st.Mounted && st.Mode != storage.ModeMirror) {
 		if d.Drives, err = s.Storage.Drives(ctx); err != nil {
 			s.Log.Error("listing drives", "err", err)
 			d.StorageErr = "Couldn't list the drives."
@@ -38,8 +41,15 @@ func (s *Server) storageData(ctx context.Context, d *pageData) {
 
 func (s *Server) storagePage(w http.ResponseWriter, r *http.Request) {
 	notice := ""
-	if r.URL.Query().Get("prepared") != "" {
+	switch {
+	case r.URL.Query().Get("prepared") != "":
 		notice = "The drive is ready, and holds this unit's data from now on."
+	case r.URL.Query().Get("added") == "space":
+		notice = "The drive is added: its space is part of the data volume now."
+	case r.URL.Query().Get("added") == "mirror":
+		notice = "The drive is added: the mirror is copying the data onto it, which takes a while. Until it's done, losing the first drive still loses the data."
+	case r.URL.Query().Get("degraded") != "":
+		notice = "The mirror carries on with the drive that's left. Put the missing one back, or replace it, soon: one more failure loses the data."
 	}
 	s.renderStorage(w, r, http.StatusOK, "", notice)
 }
@@ -81,6 +91,56 @@ func (s *Server) prepareDrive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/settings/storage?prepared=1", http.StatusSeeOther)
+}
+
+// addDrive erases the chosen drive and adds it to the pool: more space, or a mirror (S28, task 0058).
+func (s *Server) addDrive(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	device, suffix, mode := r.PostFormValue("device"), strings.TrimSpace(r.PostFormValue("key_suffix")), r.PostFormValue("mode")
+	switch {
+	case s.Storage == nil:
+		s.renderStorage(w, r, http.StatusNotFound, "This unit can't manage drives.", "")
+		return
+	case device == "":
+		s.renderStorage(w, r, http.StatusBadRequest, "Choose a drive.", "")
+		return
+	case mode != "space" && mode != "mirror":
+		s.renderStorage(w, r, http.StatusBadRequest, "Choose more space or a mirror.", "")
+		return
+	case r.PostFormValue("erase") != "yes":
+		s.renderStorage(w, r, http.StatusBadRequest, "Confirm that everything on the drive may be erased.", "")
+		return
+	}
+	lvmMode := storage.ModeLinear
+	if mode == "mirror" {
+		lvmMode = storage.ModeMirror
+	}
+	if err := s.Storage.Add(r.Context(), device, lvmMode, suffix); err != nil {
+		s.Log.Error("adding a drive", "device", device, "mode", mode, "err", err)
+		s.renderStorage(w, r, http.StatusBadRequest, "The drive wasn't added: "+helperMessage(err)+".", "")
+		return
+	}
+	s.Log.Info("drive added", "device", device, "mode", mode)
+	http.Redirect(w, r, "/settings/storage?added="+mode, http.StatusSeeOther)
+}
+
+// allowDegraded starts a mirror without its missing drive, once the owner confirms.
+func (s *Server) allowDegraded(w http.ResponseWriter, r *http.Request) {
+	if s.Storage == nil {
+		s.renderStorage(w, r, http.StatusNotFound, "This unit can't manage drives.", "")
+		return
+	}
+	if r.PostFormValue("confirm") != "yes" {
+		s.renderStorage(w, r, http.StatusBadRequest, "Confirm that the mirror should carry on with one drive.", "")
+		return
+	}
+	if err := s.Storage.AllowDegraded(r.Context()); err != nil {
+		s.Log.Error("degraded mirror", "err", err)
+		s.renderStorage(w, r, http.StatusBadRequest, "The mirror didn't start: "+helperMessage(err)+".", "")
+		return
+	}
+	s.Log.Warn("mirror running with a drive missing, as the owner asked")
+	http.Redirect(w, r, "/settings/storage?degraded=1", http.StatusSeeOther)
 }
 
 // helperMessage is a helper error for people: without the package prefixes.

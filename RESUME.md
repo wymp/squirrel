@@ -20,9 +20,7 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
 3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
    name.
-4. **No hardware needed, in rough order:** adding drives to the pool, space or mirror (0058, with loop devices in
-   the e2e container like 0020's); noticing a drive pulled from a running unit (0022); the rest of 0014 (restarts,
-   rollback, alerts). Each privileged step adds a helper operation (0012).
+4. **No hardware needed, in rough order:** replacing a drive (0058); the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper operation (0012).
 5. **On hardware later:** relaying (0041) behind a real router, with the Pi 3's throughput through the tunnel; the
    wizard's network step (0016, with 0015); a real drive prepared and restarted (0020), SMART health, and the
    cipher benchmark (0023).

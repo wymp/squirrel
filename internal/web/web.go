@@ -138,6 +138,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /setup/finish", s.requireLogin(http.HandlerFunc(s.setupFinish)))
 	mux.Handle("GET /settings/storage", s.requireLogin(http.HandlerFunc(s.storagePage)))
 	mux.Handle("POST /settings/storage/prepare", s.requireLogin(http.HandlerFunc(s.prepareDrive)))
+	mux.Handle("POST /settings/storage/add", s.requireLogin(http.HandlerFunc(s.addDrive)))
+	mux.Handle("POST /settings/storage/degraded", s.requireLogin(http.HandlerFunc(s.allowDegraded)))
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/notifications", s.requireLogin(http.HandlerFunc(s.notificationsPage)))

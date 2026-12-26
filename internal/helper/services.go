@@ -65,6 +65,26 @@ func (s Storage) Status(ctx context.Context) (*storage.Status, error) {
 	return &st, nil
 }
 
+// Add erases a drive and adds it to the pool: more space (storage.ModeLinear) or a mirror (storage.ModeMirror).
+func (s Storage) Add(ctx context.Context, device, mode, keySuffix string) error {
+	return s.Client.Call(ctx, "storage.add", AddArgs{PrepareArgs: PrepareArgs{Device: device, KeySuffix: keySuffix}, Mode: mode}, nil)
+}
+
+// Stop takes the volume down (a drive went missing).
+func (s Storage) Stop(ctx context.Context) error {
+	return s.Client.Call(ctx, "storage.stop", NoArgs{}, nil)
+}
+
+// Start brings the volume up again.
+func (s Storage) Start(ctx context.Context) error {
+	return s.Client.Call(ctx, "storage.start", NoArgs{}, nil)
+}
+
+// AllowDegraded lets a mirror carry on with a drive missing.
+func (s Storage) AllowDegraded(ctx context.Context) error {
+	return s.Client.Call(ctx, "storage.allow-degraded", NoArgs{}, nil)
+}
+
 // Prepare erases a drive and makes it the pool, given the unit key's last characters.
 func (s Storage) Prepare(ctx context.Context, device, keySuffix string) error {
 	return s.Client.Call(ctx, "storage.prepare", PrepareArgs{Device: device, KeySuffix: keySuffix}, nil)

@@ -9,6 +9,8 @@
 #  4. Re-signs the repository with a stranger's key and checks that apt refuses it.
 #
 # Usage: test/apt-e2e.sh    (SQUIRREL_E2E_KEEP=1 keeps the containers for a look.) Needs Docker (privileged containers), gpg, apt-ftparchive (apt-utils).
+# The drive steps use the host kernel: loop devices, device-mapper volumes (released at the end) and dm-raid, which
+# LVM loads from the host's /lib/modules for the mirror.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,7 +27,7 @@ release_drive() {
     umount /srv/squirrel/data 2>/dev/null
     lvm vgchange --activate n squirrel >/dev/null 2>&1
     for m in /dev/mapper/squirrel-*; do [ -e "$m" ] && cryptsetup close "${m#/dev/mapper/}"; done
-    for l in $(losetup -j /root/drive1.img -O NAME -n 2>/dev/null); do losetup -d "$l"; done' >/dev/null 2>&1 || true
+    for f in /root/drive*.img; do for l in $(losetup -j "$f" -O NAME -n 2>/dev/null); do losetup -d "$l"; done; done' >/dev/null 2>&1 || true
 }
 cleanup() {
   release_drive
@@ -77,7 +79,7 @@ publish "$tmp/v1"
 step "containers"
 docker build -q -t squirrel-e2e-systemd - >/dev/null <<'EOF'
 FROM debian:trixie-slim
-RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv curl ca-certificates >/dev/null \
+RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv curl ca-certificates kmod >/dev/null \
  && rm -rf /var/lib/apt/lists/*
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
@@ -87,6 +89,7 @@ docker run -d --name "$web" --network "$net" --network-alias repo -v "$tmp/site:
   python:3-slim python -m http.server 80 >/dev/null
 docker run -d --name "$unit" --network "$net" --privileged --cgroupns=host \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock \
+  -v /lib/modules:/lib/modules:ro \
   -v "$repo/scripts/install.sh:/install.sh:ro" squirrel-e2e-systemd >/dev/null
 for _ in $(seq 30); do grep -qE 'running|degraded' <<<"$(out 'systemctl is-system-running')" && break; sleep 1; done
 # As systemd makes it on a real system (Docker leaves it private): mounts and unmounts reach services' namespaces.
@@ -259,11 +262,15 @@ for _ in $(seq 60); do [ "$(relayed)" -ge 1 ] && break; sleep 1; done
 echo "ok: a target with no public address is relayed by its hub, and the hub backs up through the tunnel"
 
 step "a drive: encrypted, pooled, holding what was there, and never mistaken for an empty folder when it's missing"
-# A loop device stands in for a USB drive (task 0020); the helper offers loop devices only with this drop-in.
+# A loop device stands in for a USB drive (task 0020); the helper offers loop devices only with this drop-in. The
+# container's /dev has only the loop devices the host had when it started: make the next one's node if it's missing.
+attach() {
+  out "truncate -s $2 /root/$1.img && n=\$(losetup -f) && { [ -e \$n ] || mknod \$n b 7 \${n#/dev/loop}; } && losetup --show \$n /root/$1.img"
+}
 in_unit 'mkdir -p /etc/systemd/system/squirrel-helper.service.d &&
   printf "[Service]\nEnvironment=SQUIRREL_STORAGE_ALLOW_LOOP=1\n" > /etc/systemd/system/squirrel-helper.service.d/test.conf &&
   systemctl daemon-reload && systemctl restart squirrel-helper.service'
-dev="$(out 'truncate -s 400M /root/drive1.img && losetup -f --show /root/drive1.img')"
+dev="$(attach drive1 400M)"
 [ -n "$dev" ] || fail "no loop device"
 storage_page() { out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/storage"; }
 grep -q "value=\"$dev\"" <<<"$(storage_page)" || { storage_page; fail "the drive isn't offered in the dashboard"; }
@@ -290,9 +297,39 @@ grep -q "drive missing" <<<"$(out 'journalctl -u squirrel-storage -n 5')" || fai
 # shellcheck disable=SC2016 # expands inside the unit
 in_unit 'test -z "$(ls -A /srv/squirrel/data)"' || fail "something wrote to the SD card with the drive missing"
 # Plug it back in: it unlocks with the key on the SD card, and everything starts again.
-in_unit 'losetup -f /root/drive1.img && systemctl start squirrel-syncthing squirrel-rest-server' || fail "the drive didn't come back"
+[ -n "$(attach drive1 400M)" ] || fail "couldn't plug the drive back in"
+in_unit 'systemctl start squirrel-syncthing squirrel-rest-server' || fail "the drive didn't come back"
 in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data isn't back"
 echo "ok: a drive becomes the encrypted pool with what was there, and a missing drive keeps the services off"
+
+step "more drives: one adds space online, another makes a mirror, and half a mirror runs only when the owner says so"
+lvsize() { out 'DM_DISABLE_UDEV=1 lvm lvs --noheadings --nosuffix --units m -o lv_size squirrel/data' | tr -d ' ' | cut -d. -f1; }
+fssize() { out 'df -m --output=size /srv/squirrel/data | tail -1' | tr -d ' '; }
+before="$(fssize)"
+dev2="$(attach drive2 400M)"
+[ -n "$dev2" ] || fail "no second loop device"
+grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode device=$dev2 -d mode=space -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/add")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "adding space failed"; }
+[ "$(fssize)" -gt $((before + 300)) ] || fail "the filesystem didn't grow ($before MB, now $(fssize) MB)"
+[ "$(out 'systemctl is-active squirrel-syncthing')" = active ] || fail "adding space stopped Syncthing"
+dev3="$(attach drive3 1G)"
+[ -n "$dev3" ] || fail "no third loop device"
+grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode device=$dev3 -d mode=mirror -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/add")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "adding a mirror failed"; }
+for _ in $(seq 120); do grep -q "either drive can fail" <<<"$(storage_page | tr '\n' ' ')" && break; sleep 1; done
+grep -q "either drive can fail" <<<"$(storage_page | tr '\n' ' ')" || { storage_page | sed -n '/<main/,/<\/main>/p'; fail "the mirror didn't sync"; }
+[ "$(out 'DM_DISABLE_UDEV=1 lvm lvs --noheadings -o segtype squirrel/data' | tr -d ' ')" = raid1 ] || fail "the volume isn't a mirror"
+# Pull the mirror's new half: nothing starts until the owner agrees to carry on with the first half.
+in_unit "systemctl stop 'squirrel-*' && umount /srv/squirrel/data && export DM_DISABLE_UDEV=1 && lvm vgchange --activate n squirrel >/dev/null &&
+  for m in /dev/mapper/squirrel-*-*; do cryptsetup status \$m | grep -q 'device: *$dev3\$' && cryptsetup close \${m##*/}; done
+  losetup -d $dev3 && systemctl start squirrel-helper.socket squirrel-manager squirrel-caddy" || fail "couldn't pull the drive"
+if in_unit 'timeout 200 systemctl start squirrel-syncthing' >/dev/null 2>&1; then fail "Syncthing started with half the mirror missing"; fi
+for _ in $(seq 30); do grep -q "Start without it" <<<"$(storage_page)" && break; sleep 1; done
+grep -q "^303" <<<"$(via "-d confirm=yes https://$id.local/settings/storage/degraded")" || fail "the mirror didn't start on one drive"
+for _ in $(seq 30); do [ "$(out 'systemctl is-active squirrel-syncthing')" = active ] && break; sleep 1; done
+in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data isn't there on one drive"
+grep -q "running on one drive" <<<"$(storage_page)" || fail "the Storage page doesn't say the mirror is on one drive"
+echo "ok: drives add space online or a mirror, and half a mirror runs only with the owner's go-ahead"
 
 step "notifications: a webhook set up in the dashboard gets the test message"
 # A webhook receiver next to the repository (the python image has what it takes).

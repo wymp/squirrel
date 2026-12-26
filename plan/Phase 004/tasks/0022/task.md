@@ -1,6 +1,6 @@
 # 0022 - Mount safety
 
-**Status:** In progress (the services stop with the drive missing; the dashboard alert and notification work; a pool of several drives waits on 0058)  
+**Status:** In progress (the services stop with a drive missing, at boot or while running; alerts work; the hardware run is left)  
 **Phase:** Phase 004 - Storage  
 **Depends on:** [0020 - Prepare a new drive](<../0020/task.md>)
 
@@ -31,6 +31,11 @@ devices.
 - **Verified:** `test/apt-e2e.sh` pulls the drive (detaches the loop device): Syncthing refuses to start, the storage
   service says which drive is missing, nothing appears in the empty data directory; plugged back in, it unlocks and
   everything starts.
-- **Left:** noticing a drive pulled from a running unit (today, the services fail when they next touch the volume;
-  a udev rule or a check each pass should stop them at once), degraded mirrors (0058), and the "done when" run on
-  hardware.
+- **A drive pulled from a running unit:** the manager's `storage` reconciler runs first in each pass and on its own
+  every 30 seconds. If a linear pool's drive is gone, it takes the volume down (`storage.stop`: stop
+  `squirrel-storage.service` and so the services, unmount in the system's namespace, deactivate, close the drives),
+  rather than leaving the services to fail on their next write. When every drive is back it brings the volume up
+  (`storage.start`), and the other reconcilers start their services. A mirror carries on by itself (0058).
+- **Left:** a hot-pull test (a loop device can't be detached while it's open, so the e2e pulls drives with the volume
+  down; the reconciler's logic has unit tests), a udev rule to notice at once instead of within 30 seconds, and the
+  "done when" run on hardware.

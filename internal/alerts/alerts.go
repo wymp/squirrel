@@ -150,8 +150,13 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 	// The data pool: a drive missing, or the volume not mounted (S07, task 0022). A minute's grace covers a restart.
 	if s.Storage != nil {
 		if st, err := s.Storage(ctx); err == nil && st.Prepared && st.Problem != "" {
-			add(notify.Alert{Key: "storage", Title: "Data drive offline", Message: capitalize(st.Problem) +
-				". Syncthing, backups and the backup target are stopped until it's back.", Grace: time.Minute})
+			if st.Mounted {
+				add(notify.Alert{Key: "storage", Title: "A data drive is missing", Message: capitalize(st.Problem) +
+					". Put it back or replace it soon: one more failure loses the data.", Grace: time.Minute})
+			} else {
+				add(notify.Alert{Key: "storage", Title: "Data drive offline", Message: capitalize(st.Problem) +
+					". Syncthing, backups and the backup target are stopped until it's back.", Grace: time.Minute})
+			}
 		}
 	}
 

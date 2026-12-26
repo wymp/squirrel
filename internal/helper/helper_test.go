@@ -382,6 +382,10 @@ func TestCheckSetupCode(t *testing.T) {
 	os.WriteFile(filepath.Join(h.env.IdentityDir, provision.StateFile), data, 0o600)
 	k, _ := b.Key()
 	code := k.SetupCode()
+	wrong := code[:len(code)-1] + "x"
+	if strings.HasSuffix(code, "x") {
+		wrong = code[:len(code)-1] + "y"
+	}
 
 	for _, tc := range []struct {
 		in string
@@ -391,7 +395,7 @@ func TestCheckSetupCode(t *testing.T) {
 		{strings.ToUpper(code), true},
 		{strings.ReplaceAll(code, "-", ""), true},
 		{" " + strings.ReplaceAll(code, "-", " ") + " ", true},
-		{code[:len(code)-1] + "x", false},
+		{wrong, false},
 	} {
 		var res SetupCodeResult
 		if err := call(t, h, "identity.check-setup-code", SetupCodeArgs{Code: tc.in}, &res); err != nil {

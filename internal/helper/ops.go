@@ -13,6 +13,7 @@ import (
 
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/storage"
+	"github.com/wymp/squirrel/internal/unitkey"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -131,19 +132,31 @@ func Ops(env *Env) []Op {
 		// Erasing a drive needs the unit key's last characters, from the card (S25): proof the owner holds the key the
 		// drive will be encrypted with, which also opens it on another computer.
 		Define("storage.prepare", true, func(ctx context.Context, a *PrepareArgs) (any, error) {
-			b, err := provision.Load(filepath.Join(env.IdentityDir, provision.StateFile))
+			b, k, err := checkKeySuffix(env, a.KeySuffix)
 			if err != nil {
 				return nil, err
-			}
-			k, err := b.Key()
-			if err != nil {
-				return nil, err
-			}
-			want := normalizeCode(k.Suffix(KeySuffixLen))
-			if subtle.ConstantTimeCompare([]byte(normalizeCode(a.KeySuffix)), []byte(want)) != 1 {
-				return nil, ErrWrongKeySuffix
 			}
 			return env.Storage.Prepare(ctx, a.Device, string(b.UnitID), k.DriveKey())
+		}),
+		// Adding a drive to the pool (task 0058): more space, or a mirror. It erases the drive, so it asks for the
+		// key's characters too.
+		Define("storage.add", true, func(ctx context.Context, a *AddArgs) (any, error) {
+			_, k, err := checkKeySuffix(env, a.KeySuffix)
+			if err != nil {
+				return nil, err
+			}
+			return env.Storage.Add(ctx, a.Device, a.Mode, k.DriveKey())
+		}),
+		// Taking the volume down when a drive goes missing from a running unit, and up again when it's back (0022).
+		Define("storage.stop", true, func(ctx context.Context, _ *NoArgs) (any, error) {
+			return nil, env.Storage.Stop(ctx)
+		}),
+		Define("storage.start", true, func(ctx context.Context, _ *NoArgs) (any, error) {
+			return nil, env.Storage.Start(ctx)
+		}),
+		// The owner's go-ahead to run a mirror on one drive while the other is missing (S28).
+		Define("storage.allow-degraded", true, func(ctx context.Context, _ *NoArgs) (any, error) {
+			return nil, env.Storage.AllowDegraded(ctx)
 		}),
 	}
 }
@@ -174,6 +187,42 @@ func (a *PrepareArgs) Validate() error {
 // Redacted implements Redacter.
 func (a *PrepareArgs) Redacted() any {
 	return map[string]string{"device": a.Device, "key_suffix": "[redacted]"}
+}
+
+// AddArgs names a drive to erase and add to the pool, how, and the unit key's last characters.
+type AddArgs struct {
+	PrepareArgs
+	Mode string `json:"mode"`
+}
+
+// Validate implements Args.
+func (a *AddArgs) Validate() error {
+	if a.Mode != storage.ModeLinear && a.Mode != storage.ModeMirror {
+		return errors.New(`mode is "" (more space) or "mirror"`)
+	}
+	return a.PrepareArgs.Validate()
+}
+
+// Redacted implements Redacter.
+func (a *AddArgs) Redacted() any {
+	return map[string]string{"device": a.Device, "mode": a.Mode, "key_suffix": "[redacted]"}
+}
+
+// checkKeySuffix loads the unit's identity and checks the characters someone typed are the end of its key.
+func checkKeySuffix(env *Env, suffix string) (*provision.Bundle, unitkey.Key, error) {
+	b, err := provision.Load(filepath.Join(env.IdentityDir, provision.StateFile))
+	if err != nil {
+		return nil, unitkey.Key{}, err
+	}
+	k, err := b.Key()
+	if err != nil {
+		return nil, unitkey.Key{}, err
+	}
+	want := normalizeCode(k.Suffix(KeySuffixLen))
+	if subtle.ConstantTimeCompare([]byte(normalizeCode(suffix)), []byte(want)) != 1 {
+		return nil, unitkey.Key{}, ErrWrongKeySuffix
+	}
+	return b, k, nil
 }
 
 // SetupCodeArgs is a setup code to check.

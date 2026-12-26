@@ -50,6 +50,8 @@ const (
 	Mount      = "/usr/bin/mount"
 	Umount     = "/usr/bin/umount"
 	Cp         = "/usr/bin/cp"
+	Nsenter    = "/usr/bin/nsenter"
+	Resize2fs  = "/usr/sbin/resize2fs"
 	Systemctl  = "/usr/bin/systemctl"
 )
 
@@ -82,7 +84,17 @@ type State struct {
 	Volume  string    `json:"volume"`
 	Created time.Time `json:"created"`
 	Drives  []Member  `json:"drives"`
+	// Mode is ModeLinear (the drives' space added up) or ModeMirror (RAID1: one drive can fail), S28.
+	Mode string `json:"mode,omitempty"`
+	// Degraded: the owner agreed to run a mirror with a drive missing, until it's back (S28).
+	Degraded bool `json:"degraded,omitempty"`
 }
+
+// Pool modes.
+const (
+	ModeLinear = ""
+	ModeMirror = "mirror"
+)
 
 // Member is a drive in the pool, known by its LUKS header's UUID.
 type Member struct {
@@ -355,71 +367,43 @@ func (p *Pool) Prepare(ctx context.Context, path, unitID string, key []byte) (st
 	} else if st != nil {
 		return nil, ErrPoolExists
 	}
-	drives, err := p.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var drive *Drive
-	for i := range drives {
-		if drives[i].Path == path {
-			drive = &drives[i]
-		}
-	}
-	switch {
-	case drive == nil:
-		return nil, fmt.Errorf("storage: no drive at %s", path)
-	case !drive.Preparable():
-		return nil, fmt.Errorf("storage: %s can't be used: %s", path, strings.TrimSpace(drive.State+" "+drive.Detail))
-	}
 	if mounted, err := p.mounted(); err != nil {
 		return nil, err
 	} else if mounted != "" {
 		return nil, fmt.Errorf("storage: %s already has %s mounted on it", p.DataRoot, mounted)
 	}
-	keyFile := filepath.Join(p.StateDir, KeyFile)
-	if err := writeFile(keyFile, key, 0o400); err != nil {
+	drive, err := p.preparable(ctx, path)
+	if err != nil {
 		return nil, err
 	}
-	cipher, bits := p.Cipher()
-	run := func(name string, args ...string) (string, error) {
-		out, err := p.Run.Run(ctx, name, args...)
-		return strings.TrimSpace(string(out)), err
-	}
-	if _, err := run(Wipefs, "--all", "--", path); err != nil {
-		return nil, err
-	}
-	// The key is 256 random bits, so a slow key-derivation function adds nothing: PBKDF2 at its minimum keeps
-	// unlocking quick, and within a Pi 3's memory (argon2's default wants up to 1 GiB).
-	if _, err := run(Cryptsetup, "luksFormat", "--batch-mode", "--type", "luks2", "--cipher", cipher, "--key-size", strconv.Itoa(bits),
-		"--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", "--label", labelStart+unitID, "--key-file", keyFile, "--", path); err != nil {
-		return nil, err
-	}
-	uuid, err := run(Cryptsetup, "luksUUID", "--", path)
+	m, rollback, err := p.addMember(ctx, drive, unitID, key, func(mapper string) error {
+		if _, err := p.lvm(ctx, "vgcreate", VG, mapper); err != nil {
+			return err
+		}
+		n, err := p.extents(ctx, mapper)
+		if err != nil {
+			return err
+		}
+		// One extent short of the whole drive: a mirror added later needs it, beside the data, for RAID metadata.
+		_, err = p.lvm(ctx, "lvcreate", "--yes", "--name", LV, "--extents", strconv.Itoa(n-1), VG)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			// Leave the drive closed, so it can be prepared again (it then shows as holding a LUKS volume).
-			_, _ = p.Run.Run(context.WithoutCancel(ctx), LVM, "vgchange", "--activate", "n", VG)
-			_, _ = p.Run.Run(context.WithoutCancel(ctx), Cryptsetup, "close", labelStart+uuid)
+			rollback()
 		}
 	}()
-	m := Member{UUID: uuid, Model: drive.Model, Serial: drive.Serial, Size: drive.Size, Cipher: cipher, Added: time.Now().UTC().Truncate(time.Second)}
-	mapper := "/dev/mapper/" + m.MapperName()
 	lvPath := "/dev/" + VG + "/" + LV
-	steps := [][]string{
-		{Cryptsetup, "open", "--key-file", keyFile, "--", path, m.MapperName()},
-		{LVM, "pvcreate", "--yes", mapper},
-		{LVM, "vgcreate", VG, mapper},
-		{LVM, "lvcreate", "--yes", "--name", LV, "--extents", "100%FREE", VG},
-		{Mkfs, "-q", "-F", "-m", "0", "-L", "squirrel-data", lvPath},
+	run := func(name string, args ...string) (string, error) {
+		out, err := p.Run.Run(ctx, name, args...)
+		return strings.TrimSpace(string(out)), err
 	}
-	for _, s := range steps {
-		if _, err := run(s[0], s[1:]...); err != nil {
-			return nil, err
-		}
+	if _, err := run(Mkfs, "-q", "-F", "-m", "0", "-L", "squirrel-data", lvPath); err != nil {
+		return nil, err
 	}
 	vol := make([]byte, 8)
 	if _, err := rand.Read(vol); err != nil {
@@ -465,6 +449,276 @@ func (p *Pool) Prepare(ctx context.Context, path, unitID string, key []byte) (st
 		}
 	}
 	return st, nil
+}
+
+// preparable finds the drive at path in the listing, and checks it may be erased.
+func (p *Pool) preparable(ctx context.Context, path string) (*Drive, error) {
+	drives, err := p.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range drives {
+		if drives[i].Path != path {
+			continue
+		}
+		if !drives[i].Preparable() {
+			return nil, fmt.Errorf("storage: %s can't be used: %s", path, strings.TrimSpace(drives[i].State+" "+drives[i].Detail))
+		}
+		return &drives[i], nil
+	}
+	return nil, fmt.Errorf("storage: no drive at %s", path)
+}
+
+// addMember erases the drive, encrypts it with the drive key, opens it and makes it an LVM physical volume, then
+// calls join with its device to put it in the volume group. The rollback it returns undoes all of that (best effort),
+// leaving the drive closed so it can be prepared again.
+func (p *Pool) addMember(ctx context.Context, drive *Drive, unitID string, key []byte, join func(mapper string) error) (m Member, rollback func(), err error) {
+	keyFile := filepath.Join(p.StateDir, KeyFile)
+	if err := writeFile(keyFile, key, 0o400); err != nil {
+		return m, nil, err
+	}
+	cipher, bits := p.Cipher()
+	run := func(name string, args ...string) (string, error) {
+		out, err := p.Run.Run(ctx, name, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	if _, err := run(Wipefs, "--all", "--", drive.Path); err != nil {
+		return m, nil, err
+	}
+	// The key is 256 random bits, so a slow key-derivation function adds nothing: PBKDF2 at its minimum keeps
+	// unlocking quick, and within a Pi 3's memory (argon2's default wants up to 1 GiB).
+	if _, err := run(Cryptsetup, "luksFormat", "--batch-mode", "--type", "luks2", "--cipher", cipher, "--key-size", strconv.Itoa(bits),
+		"--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", "--label", labelStart+unitID, "--key-file", keyFile, "--", drive.Path); err != nil {
+		return m, nil, err
+	}
+	uuid, err := run(Cryptsetup, "luksUUID", "--", drive.Path)
+	if err != nil {
+		return m, nil, err
+	}
+	m = Member{UUID: uuid, Model: drive.Model, Serial: drive.Serial, Size: drive.Size, Cipher: cipher, Added: time.Now().UTC().Truncate(time.Second)}
+	mapper := "/dev/mapper/" + m.MapperName()
+	joined := false
+	rollback = func() {
+		bg := context.WithoutCancel(ctx)
+		if joined {
+			_, _ = p.Run.Run(bg, LVM, "vgreduce", VG, mapper)
+		}
+		if st, _ := p.LoadState(); st == nil {
+			_, _ = p.Run.Run(bg, LVM, "vgchange", "--activate", "n", VG) // a new pool: nothing else uses it
+		}
+		_, _ = p.Run.Run(bg, Cryptsetup, "close", m.MapperName())
+	}
+	if _, err := run(Cryptsetup, "open", "--key-file", keyFile, "--", drive.Path, m.MapperName()); err != nil {
+		return m, nil, err
+	}
+	if _, err := p.lvm(ctx, "pvcreate", "--yes", mapper); err != nil {
+		rollback()
+		return m, nil, err
+	}
+	joined = true
+	if err := join(mapper); err != nil {
+		rollback()
+		return m, nil, err
+	}
+	return m, rollback, nil
+}
+
+func (p *Pool) lvm(ctx context.Context, args ...string) (string, error) {
+	out, err := p.Run.Run(ctx, LVM, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+// lvmNumber runs an LVM report for one number.
+func (p *Pool) lvmNumber(ctx context.Context, args ...string) (int64, error) {
+	out, err := p.lvm(ctx, append(args, "--noheadings", "--nosuffix")...)
+	if err != nil {
+		return 0, err
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(out), 64)
+	if err != nil {
+		return 0, fmt.Errorf("storage: lvm %s: %q isn't a number", args[0], out)
+	}
+	return int64(v), nil
+}
+
+// extents is a physical volume's size in extents.
+func (p *Pool) extents(ctx context.Context, pv string) (int, error) {
+	n, err := p.lvmNumber(ctx, "pvs", "-o", "pv_pe_count", pv)
+	if n < 2 && err == nil {
+		err = fmt.Errorf("storage: %s is too small", pv)
+	}
+	return int(n), err
+}
+
+// Errors from Add.
+var (
+	ErrNoPool      = errors.New("storage: this unit has no data pool yet")
+	ErrNotMounted  = errors.New("storage: the data volume isn't up; add drives once it is")
+	ErrMirrorSpace = errors.New("storage: a mirror grows by replacing both drives with bigger ones, not by adding one")
+	ErrMirrored    = errors.New("storage: the pool is already a mirror")
+	ErrTooSmall    = errors.New("storage: a mirror needs a drive at least as big as the data volume")
+	ErrUnknownMode = errors.New("storage: choose more space or a mirror")
+	ErrNotDegraded = errors.New("storage: no mirror drive is missing")
+	luksOverhead   = int64(16 << 20) // LUKS2's header
+	lvmOverhead    = int64(1 << 20)  // the physical volume's metadata
+)
+
+// Add erases the drive at path and adds it to the pool (S28): ModeLinear adds its space to the volume, online;
+// ModeMirror turns the volume into a RAID1 mirror with a copy on the new drive, which syncs in the background.
+func (p *Pool) Add(ctx context.Context, path, mode string, key []byte) (*State, error) {
+	if !ValidDevice(path) {
+		return nil, fmt.Errorf("storage: %q isn't a drive", path)
+	}
+	if mode != ModeLinear && mode != ModeMirror {
+		return nil, ErrUnknownMode
+	}
+	st, err := p.LoadState()
+	switch {
+	case err != nil:
+		return nil, err
+	case st == nil:
+		return nil, ErrNoPool
+	case st.Mode == ModeMirror && mode == ModeLinear:
+		return nil, ErrMirrorSpace
+	case st.Mode == ModeMirror:
+		return nil, ErrMirrored
+	}
+	if m, err := p.mounted(); err != nil {
+		return nil, err
+	} else if m == "" {
+		return nil, ErrNotMounted
+	}
+	drive, err := p.preparable(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	lv := VG + "/" + LV
+	if mode == ModeMirror {
+		size, err := p.lvmNumber(ctx, "lvs", "--units", "b", "-o", "lv_size", lv)
+		if err != nil {
+			return nil, err
+		}
+		extent, err := p.lvmNumber(ctx, "vgs", "--units", "b", "-o", "vg_extent_size", VG)
+		if err != nil {
+			return nil, err
+		}
+		if drive.Size < size+2*extent+luksOverhead+lvmOverhead {
+			return nil, ErrTooSmall
+		}
+	}
+	m, rollback, err := p.addMember(ctx, drive, st.Unit, key, func(mapper string) error {
+		if _, err := p.lvm(ctx, "vgextend", VG, mapper); err != nil {
+			return err
+		}
+		if mode == ModeMirror {
+			// The copy goes on the new drive; its metadata takes one extent there and one beside the data.
+			_, err := p.lvm(ctx, "lvconvert", "--yes", "--type", "raid1", "--mirrors", "1", lv, mapper)
+			return err
+		}
+		n, err := p.extents(ctx, mapper)
+		if err != nil {
+			return err
+		}
+		// On the new drive only, keeping one extent there in reserve, like the first.
+		_, err = p.lvm(ctx, "lvextend", "--yes", "--extents", "+"+strconv.Itoa(n-1), lv, mapper)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if mode == ModeLinear {
+		// Grow the filesystem online. It's mounted in the system's namespace, not the helper's: resize2fs must look
+		// from there, or it would take it for unmounted.
+		if _, err := p.Run.Run(ctx, Nsenter, "--target", "1", "--mount", "--", Resize2fs, "/dev/"+lv); err != nil {
+			// The volume group has the drive and the volume has grown; only the filesystem hasn't. Keep the drive:
+			// taking it back out would mean shrinking the volume.
+			st.Drives = append(st.Drives, m)
+			if serr := p.saveState(st); serr != nil {
+				return nil, serr
+			}
+			return st, fmt.Errorf("storage: the drive was added, but growing the filesystem failed: %w", err)
+		}
+	}
+	st.Drives = append(st.Drives, m)
+	if mode == ModeMirror {
+		st.Mode = ModeMirror
+	}
+	if err := p.saveState(st); err != nil {
+		rollback()
+		return nil, err
+	}
+	return st, nil
+}
+
+// AllowDegraded lets a mirror with a drive missing come up on the drive that's left (S28: only when the owner says
+// so), then brings it up and starts the services again. It lasts until every drive is back.
+func (p *Pool) AllowDegraded(ctx context.Context) error {
+	st, err := p.LoadState()
+	if err != nil {
+		return err
+	}
+	if st == nil || st.Mode != ModeMirror {
+		return ErrNotDegraded
+	}
+	missing := 0
+	for _, m := range st.Drives {
+		if _, err := p.findDrive(ctx, m.UUID, time.Time{}); err != nil {
+			missing++
+		}
+	}
+	if missing == 0 {
+		return ErrNotDegraded
+	}
+	if missing == len(st.Drives) {
+		return errors.New("storage: every drive of the mirror is missing")
+	}
+	st.Degraded = true
+	if err := p.saveState(st); err != nil {
+		return err
+	}
+	if _, err := p.Run.Run(ctx, Systemctl, "restart", Service); err != nil {
+		return err
+	}
+	for _, s := range Services {
+		if _, err := p.Run.Run(ctx, Systemctl, "start", "--no-block", s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Stop takes the volume down after a drive went missing from a running unit (S07, task 0022): stopping
+// squirrel-storage.service stops the services that use it, then the volume is unmounted (in the system's namespace),
+// the volume group deactivated and the drives closed, so they open afresh when they're back. Best effort: it reports
+// the first failure but carries on.
+func (p *Pool) Stop(ctx context.Context) error {
+	st, err := p.LoadState()
+	if err != nil || st == nil {
+		return err
+	}
+	var first error
+	try := func(name string, args ...string) {
+		if _, err := p.Run.Run(ctx, name, args...); err != nil && first == nil {
+			first = err
+		}
+	}
+	try(Systemctl, "stop", Service)
+	if m, _ := p.mounted(); m != "" {
+		try(Nsenter, "--target", "1", "--mount", "--", Umount, p.DataRoot)
+	}
+	try(LVM, "vgchange", "--activate", "n", VG)
+	for _, m := range st.Drives {
+		if _, err := os.Stat("/dev/mapper/" + m.MapperName()); err == nil {
+			try(Cryptsetup, "close", m.MapperName())
+		}
+	}
+	return first
+}
+
+// Start brings the volume up again (squirrel-storage.service), once its drives are back.
+func (p *Pool) Start(ctx context.Context) error {
+	_, err := p.Run.Run(ctx, Systemctl, "start", Service)
+	return err
 }
 
 func (p *Pool) fill(ctx context.Context, root string, st *State) error {
@@ -564,14 +818,21 @@ func unescapeMount(s string) string {
 }
 
 // MissingError lists pool drives that aren't attached.
-type MissingError struct{ Drives []Member }
+type MissingError struct {
+	Drives []Member
+	Mirror bool // the rest of a mirror could carry on, if the owner agrees
+}
 
 func (e *MissingError) Error() string {
 	var names []string
 	for _, m := range e.Drives {
 		names = append(names, m.Describe())
 	}
-	return "storage: drive missing: " + strings.Join(names, ", ") + " (the data volume stays offline until it's back)"
+	msg := "storage: drive missing: " + strings.Join(names, ", ") + " (the data volume stays offline until it's back"
+	if e.Mirror {
+		msg += ", or until you let the mirror carry on without it, in the dashboard"
+	}
+	return msg + ")"
 }
 
 // Describe names a drive for people.
@@ -612,11 +873,25 @@ func (p *Pool) Up(ctx context.Context) error {
 			return err
 		}
 	}
-	if len(missing) > 0 {
-		return &MissingError{Drives: missing}
+	mode := "complete"
+	switch {
+	case len(missing) > 0 && st.Mode == ModeMirror && st.Degraded && len(missing) < len(st.Drives):
+		mode = "degraded" // the owner agreed
+	case len(missing) > 0:
+		return &MissingError{Drives: missing, Mirror: st.Mode == ModeMirror}
 	}
-	if _, err := p.Run.Run(ctx, LVM, "vgchange", "--activate", "y", "--activationmode", "complete", VG); err != nil {
+	if _, err := p.Run.Run(ctx, LVM, "vgchange", "--activate", "y", "--activationmode", mode, VG); err != nil {
 		return err
+	}
+	if len(missing) == 0 && st.Degraded {
+		// Every drive is back: the mirror catches the returned one up, and the permission ends.
+		if _, err := p.lvm(ctx, "lvchange", "--refresh", VG+"/"+LV); err != nil {
+			return err
+		}
+		st.Degraded = false
+		if err := p.saveState(st); err != nil {
+			return err
+		}
 	}
 	if m, err := p.mounted(); err != nil {
 		return err
@@ -674,6 +949,24 @@ type Status struct {
 	Size     int64          `json:"size,omitempty"`
 	Free     int64          `json:"free,omitempty"`
 	Problem  string         `json:"problem,omitempty"`
+	Mode     string         `json:"mode,omitempty"`
+	Degraded bool           `json:"degraded,omitempty"`
+	// Synced is how much of a mirror's copy is up to date, in percent (100 when it's whole).
+	Synced float64 `json:"synced,omitempty"`
+}
+
+// CanDegrade reports whether the owner may start a mirror without its missing drive.
+func (s *Status) CanDegrade() bool {
+	if s.Mode != ModeMirror || s.Degraded {
+		return false
+	}
+	missing := 0
+	for _, d := range s.Drives {
+		if !d.Present {
+			missing++
+		}
+	}
+	return missing > 0 && missing < len(s.Drives)
 }
 
 // MemberStatus is one pool drive's state.
@@ -689,7 +982,7 @@ func (p *Pool) Status(ctx context.Context) (*Status, error) {
 	if err != nil || st == nil {
 		return &Status{}, err
 	}
-	s := &Status{Prepared: true, Volume: st.Volume}
+	s := &Status{Prepared: true, Volume: st.Volume, Mode: st.Mode, Degraded: st.Degraded}
 	for _, m := range st.Drives {
 		ms := MemberStatus{Member: m}
 		if dev, err := p.findDrive(ctx, m.UUID, time.Time{}); err == nil {
@@ -700,10 +993,18 @@ func (p *Pool) Status(ctx context.Context) (*Status, error) {
 		s.Drives = append(s.Drives, ms)
 	}
 	if mounted, err := p.mounted(); err == nil && mounted != "" {
+		if s.Problem != "" && st.Degraded {
+			s.Problem = "the mirror is running on one drive; " + strings.TrimPrefix(s.Problem, "a ")
+		}
 		if err := p.checkMarker(st); err != nil {
 			s.Problem = err.Error()
 		} else {
 			s.Mounted = true
+			if st.Mode == ModeMirror {
+				if v, err := p.lvmNumber(ctx, "lvs", "-o", "copy_percent", VG+"/"+LV); err == nil {
+					s.Synced = float64(v)
+				}
+			}
 			var fs syscall.Statfs_t
 			if syscall.Statfs(p.SystemRoot+p.DataRoot, &fs) == nil {
 				s.Size, s.Free = int64(fs.Blocks)*int64(fs.Bsize), int64(fs.Bavail)*int64(fs.Bsize)

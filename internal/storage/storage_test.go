@@ -122,6 +122,8 @@ func prepareAnswers(cmd string) (string, error) {
 	switch {
 	case strings.HasPrefix(cmd, Lsblk):
 		return lsblkJSON, nil
+	case strings.HasPrefix(cmd, LVM+" pvs -o pv_pe_count"):
+		return "  99\n", nil
 	case strings.HasPrefix(cmd, Cryptsetup+" luksUUID"):
 		return "9a8b7c6d-0000-4000-8000-000000000001\n", nil
 	case cmd == Systemctl+" is-active -- squirrel-syncthing.service":
@@ -164,7 +166,7 @@ func TestPrepare(t *testing.T) {
 		Cryptsetup + " open --key-file " + keyFile + " -- /dev/sda squirrel-" + uuid,
 		LVM + " pvcreate --yes /dev/mapper/squirrel-" + uuid,
 		LVM + " vgcreate squirrel /dev/mapper/squirrel-" + uuid,
-		LVM + " lvcreate --yes --name data --extents 100%FREE squirrel",
+		LVM + " lvcreate --yes --name data --extents 98 squirrel",
 		Mkfs + " -q -F -m 0 -L squirrel-data /dev/squirrel/data",
 		Systemctl + " stop -- squirrel-syncthing.service",
 		Mount + " -o noatime /dev/squirrel/data " + p.TempDir + "/squirrel-volume-",
@@ -305,5 +307,179 @@ func TestUp(t *testing.T) {
 	p.Wait = 0
 	if s, _ := p.Status(ctx); s.Drives[0].Present || !strings.Contains(s.Problem, "missing") {
 		t.Errorf("missing status %+v", s)
+	}
+}
+
+// pooled sets up a unit whose pool is on one drive (sdb's place in the listing is taken by the pool's own drive) and
+// mounted, with sda empty and 2 TB.
+func pooled(t *testing.T, f *fakeRun, mode string) *Pool {
+	t.Helper()
+	p := testPool(t, f)
+	p.saveState(&State{Unit: "u1", Volume: "v1", Mode: mode, Drives: []Member{{UUID: "uu-1", Model: "Old", Serial: "S2", Size: 1e12}}})
+	os.WriteFile(p.MountInfo, []byte("30 22 253:2 / "+p.DataRoot+" rw - ext4 /dev/mapper/squirrel-data rw\n"), 0o644)
+	return p
+}
+
+func addAnswers(lvSize string) func(string) (string, error) {
+	return func(cmd string) (string, error) {
+		switch {
+		case strings.HasPrefix(cmd, LVM+" lvs --units b -o lv_size"):
+			return "  " + lvSize + "\n", nil
+		case strings.HasPrefix(cmd, LVM+" vgs --units b -o vg_extent_size"):
+			return "  4194304\n", nil
+		case strings.HasPrefix(cmd, Cryptsetup+" luksUUID"):
+			return "uu-2\n", nil
+		}
+		return prepareAnswers(cmd)
+	}
+}
+
+func TestAddSpace(t *testing.T) {
+	f := &fakeRun{answer: addAnswers("999000000000")}
+	p := pooled(t, f, ModeLinear)
+	ctx := context.Background()
+	st, err := p.Add(ctx, "/dev/sda", ModeLinear, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Drives) != 2 || st.Drives[1].UUID != "uu-2" || st.Mode != ModeLinear {
+		t.Errorf("state %+v", st)
+	}
+	for _, want := range []string{
+		Wipefs + " --all -- /dev/sda",
+		LVM + " pvcreate --yes /dev/mapper/squirrel-uu-2",
+		LVM + " vgextend squirrel /dev/mapper/squirrel-uu-2",
+		LVM + " lvextend --yes --extents +98 squirrel/data /dev/mapper/squirrel-uu-2",
+		Nsenter + " --target 1 --mount -- " + Resize2fs + " /dev/squirrel/data",
+	} {
+		if !f.ran(want) {
+			t.Errorf("didn't run %s\nran:\n%s", want, strings.Join(f.calls, "\n"))
+		}
+	}
+	if f.ran(Systemctl + " stop") {
+		t.Error("stopped services to add space")
+	}
+	if loaded, _ := p.LoadState(); len(loaded.Drives) != 2 {
+		t.Error("not saved")
+	}
+}
+
+func TestAddMirror(t *testing.T) {
+	ctx := context.Background()
+	// A drive the same size as the volume is too small once LUKS and LVM take their share.
+	f := &fakeRun{answer: addAnswers("2000390000000")}
+	p := pooled(t, f, ModeLinear)
+	if _, err := p.Add(ctx, "/dev/sda", ModeMirror, make([]byte, 32)); !errors.Is(err, ErrTooSmall) || f.ran(Wipefs) {
+		t.Fatalf("too small: %v", err)
+	}
+	f = &fakeRun{answer: addAnswers("999000000000")}
+	p = pooled(t, f, ModeLinear)
+	st, err := p.Add(ctx, "/dev/sda", ModeMirror, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != ModeMirror || !f.ran(LVM+" lvconvert --yes --type raid1 --mirrors 1 squirrel/data /dev/mapper/squirrel-uu-2") || f.ran(LVM+" lvextend") {
+		t.Errorf("state %+v\nran:\n%s", st, strings.Join(f.calls, "\n"))
+	}
+	for _, mode := range []string{ModeLinear, ModeMirror} {
+		if _, err := p.Add(ctx, "/dev/sda", mode, make([]byte, 32)); err == nil {
+			t.Errorf("added %q to a mirror", mode)
+		}
+	}
+}
+
+func TestAddRefusals(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeRun{answer: addAnswers("1")}
+	p := testPool(t, f)
+	if _, err := p.Add(ctx, "/dev/sda", ModeLinear, nil); !errors.Is(err, ErrNoPool) {
+		t.Errorf("no pool: %v", err)
+	}
+	p = pooled(t, f, ModeLinear)
+	if _, err := p.Add(ctx, "/dev/sda", "raid5", nil); !errors.Is(err, ErrUnknownMode) {
+		t.Errorf("mode: %v", err)
+	}
+	if _, err := p.Add(ctx, "/dev/sdc", ModeLinear, nil); err == nil {
+		t.Error("added a mounted drive")
+	}
+	os.WriteFile(p.MountInfo, nil, 0o644)
+	if _, err := p.Add(ctx, "/dev/sda", ModeLinear, nil); !errors.Is(err, ErrNotMounted) {
+		t.Errorf("not mounted: %v", err)
+	}
+	// A failure after the drive joined the volume group takes it back out and closes it.
+	f.answer = func(cmd string) (string, error) {
+		if strings.HasPrefix(cmd, LVM+" lvextend") {
+			return "", errors.New("lvextend failed")
+		}
+		return addAnswers("1")(cmd)
+	}
+	p = pooled(t, f, ModeLinear)
+	if _, err := p.Add(ctx, "/dev/sda", ModeLinear, make([]byte, 32)); err == nil {
+		t.Fatal("no error")
+	}
+	if !f.ran(LVM+" vgreduce squirrel /dev/mapper/squirrel-uu-2") || !f.ran(Cryptsetup+" close squirrel-uu-2") || f.ran(LVM+" vgchange --activate n") {
+		t.Errorf("rollback:\n%s", strings.Join(f.calls, "\n"))
+	}
+}
+
+func TestDegradedMirror(t *testing.T) {
+	ctx := context.Background()
+	present := map[string]bool{"uu-1": true, "uu-2": false}
+	f := &fakeRun{answer: func(cmd string) (string, error) {
+		if strings.HasPrefix(cmd, Blkid) {
+			uuid := strings.TrimPrefix(cmd, Blkid+" --uuid ")
+			if present[uuid] {
+				return "/dev/" + uuid + "\n", nil
+			}
+			return "", errors.New("exit status 2")
+		}
+		return "", nil
+	}}
+	p := testPool(t, f)
+	p.saveState(&State{Unit: "u1", Volume: "v1", Mode: ModeMirror, Drives: []Member{{UUID: "uu-1"}, {UUID: "uu-2", Model: "New"}}})
+	os.WriteFile(filepath.Join(p.DataRoot, Marker), []byte(`{"unit":"u1","volume":"v1"}`), 0o644)
+
+	var missing *MissingError
+	if err := p.Up(ctx); !errors.As(err, &missing) || !missing.Mirror || !strings.Contains(err.Error(), "carry on without it") {
+		t.Fatalf("up with half a mirror: %v", err)
+	}
+	if s, _ := p.Status(ctx); !s.CanDegrade() {
+		t.Errorf("can't degrade: %+v", s)
+	}
+	if err := p.AllowDegraded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !f.ran(Systemctl+" restart "+Service) || !f.ran(Systemctl+" start --no-block squirrel-syncthing.service") {
+		t.Errorf("ran:\n%s", strings.Join(f.calls, "\n"))
+	}
+	f.calls = nil
+	if err := p.Up(ctx); err != nil {
+		t.Fatalf("degraded up: %v", err)
+	}
+	if !f.ran(LVM + " vgchange --activate y --activationmode degraded squirrel") {
+		t.Errorf("ran:\n%s", strings.Join(f.calls, "\n"))
+	}
+	if s, _ := p.Status(ctx); s.CanDegrade() || !s.Degraded {
+		t.Errorf("status %+v", s)
+	}
+	// The drive comes back: complete again, resynced, and the permission ends.
+	present["uu-2"] = true
+	f.calls = nil
+	if err := p.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !f.ran(LVM+" vgchange --activate y --activationmode complete squirrel") || !f.ran(LVM+" lvchange --refresh squirrel/data") {
+		t.Errorf("ran:\n%s", strings.Join(f.calls, "\n"))
+	}
+	if st, _ := p.LoadState(); st.Degraded {
+		t.Error("still degraded")
+	}
+	if err := p.AllowDegraded(ctx); !errors.Is(err, ErrNotDegraded) {
+		t.Errorf("nothing missing: %v", err)
+	}
+	// A linear pool never runs with a drive missing.
+	p.saveState(&State{Unit: "u1", Volume: "v1", Degraded: true, Drives: []Member{{UUID: "uu-1"}, {UUID: "uu-3"}}})
+	if err := p.Up(ctx); !errors.As(err, &missing) || missing.Mirror {
+		t.Errorf("linear: %v", err)
 	}
 }

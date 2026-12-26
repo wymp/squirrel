@@ -33,6 +33,8 @@ depends:
   - cryptsetup-bin
   - lvm2
   - e2fsprogs
+  # LVM loads dm-raid with modprobe for a mirror (task 0058).
+  - kmod
 
 contents:
   - src: bin/linux-${ARCH}/squirrel-manager

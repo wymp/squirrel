@@ -189,9 +189,11 @@ failed. With no screen, this is the only way the owner can find out.
 - **Preparing a drive:** after the owner types the unit key's last characters, erase it, encrypt it, create the pool,
   format ext4 without the root-reserved blocks (pointless on a data-only volume; 5% of the disk otherwise), and move
   whatever is already in the data directory onto it. A SMART health check is to come.
-- **Adding a drive:** the owner chooses **more space** (linear; losing any drive then loses the pool, and backups are
-  the protection, which the dashboard says plainly) or **protect against a drive failure** (an LVM RAID1 mirror; the
-  new drive must be at least as big). Both grow online.
+- **Adding a drive** (task 0058): the owner chooses **more space** (linear; losing any drive then loses the pool, and
+  backups are the protection, which the dashboard says plainly) or **protect against a drive failure** (an LVM RAID1
+  mirror; the new drive must hold the whole volume). Both happen online. Each drive keeps one extent free, for the
+  RAID metadata a mirror needs. A mirror with a drive missing comes up only when the owner says so, and only until
+  the drive is back.
 - **Upgrading or replacing a drive:** add the new drive, move the old drive's data onto it online (`pvmove`), then
   remove the old drive. Folders, sources and devices never notice.
 - **Adopting an existing drive** with data on it (migration, §12): used as it is, unencrypted and outside the pool,

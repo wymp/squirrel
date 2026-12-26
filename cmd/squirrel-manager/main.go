@@ -30,6 +30,7 @@ import (
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
@@ -119,6 +120,7 @@ func main() {
 	}
 	tunnels := tunnel.NewServer(hostKey, log)
 	relays := &relay.Reconciler{Config: store.Get, Secrets: secrets, Server: tunnels, LocalAddr: target.Listen, Log: log}
+	storageRec := &storage.Reconciler{Pool: drives}
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
 		Config:       store.Get,
@@ -130,6 +132,8 @@ func main() {
 		Storage:      drives.Status,
 	}}
 	runner = reconcile.NewRunner(*interval,
+		// First: whether the volume the others use is up.
+		storageRec,
 		&syncthing.Reconciler{
 			Config:   store.Get,
 			Secrets:  secrets,
@@ -155,6 +159,22 @@ func main() {
 	)
 	store.Subscribe(func(*config.Document) { runner.Trigger() })
 	go runner.Run(ctx)
+	// A drive pulled from a running unit is noticed within half a minute, not at the next pass (task 0022).
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if o, err := storageRec.Reconcile(ctx); err == nil && o.Changed {
+					log.Warn("storage", "msg", o.Message)
+					runner.Trigger()
+				}
+			}
+		}
+	}()
 
 	sessions, err := auth.OpenSessions(*sessionsFile)
 	if err != nil {
