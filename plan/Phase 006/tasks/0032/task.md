@@ -1,6 +1,6 @@
 # 0032 - Backup sets
 
-**Status:** Not started  
+**Status:** In progress (the set model and derived exclusions work and are verified; the configuration and dashboard editor are left)  
 **Phase:** Phase 006 - Backups  
 **Depends on:** [0031 - restic on the hub](<../0031/task.md>), [0029 - Syncthing on the hub](<../../../Phase 005/tasks/0029/task.md>)
 
@@ -16,3 +16,15 @@ S05: what gets backed up, as named sets with derived exclusions.
 
 ## Done when
 A hub with nested sets backs up every file exactly once per repository (verified with `restic ls` across sets).
+
+## Progress (2026-12-25)
+- **`internal/backup`:** `Set` (ID, name, directory, optional marker such as `.stfolder`, retention) and `Plan`,
+  which checks the sets (absolute, distinct directories; valid policies) and gives each one its exclusions: the
+  directories of the sets directly inside it, so every path belongs to the most specific set. Exclusions become
+  anchored restic patterns with glob characters escaped (a folder named `[2024] *` means only itself). Snapshots are
+  tagged `squirrel-set:<id>` and taken with the unit ID as their host.
+- **Verified** (`SQUIRREL_RESTIC=… go test ./internal/backup`): nested sets (a folder, a path set in it, another in
+  that, an oddly named one, and a sibling whose name starts like another's) back up every file exactly once per
+  repository, checked with `restic ls` over all the sets' snapshots.
+- **Left:** sets in the configuration (folder sets from Syncthing's folders, path sets the owner adds) and the
+  dashboard editor showing coverage.
