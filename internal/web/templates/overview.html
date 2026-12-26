@@ -1,0 +1,31 @@
+{{define "content"}}
+<h1>Overview</h1>
+<section class="card">
+  <h2>This unit</h2>
+  <dl>
+    <dt>Name</dt><dd>{{.Unit}}</dd>
+    <dt>Sync hub</dt><dd>{{if .Doc.Capabilities.SyncHub}}On{{else}}Off{{end}}</dd>
+    <dt>Backup target</dt><dd>{{if .Doc.Capabilities.BackupTarget}}On{{else}}Off{{end}}</dd>
+    <dt>Version</dt><dd>{{.Version}}</dd>
+  </dl>
+</section>
+<section class="card">
+  <h2>Services</h2>
+  {{if .Results}}
+  <table>
+    <thead><tr><th>Part</th><th>State</th><th>Checked</th></tr></thead>
+    <tbody>
+    {{range $name, $r := .Results}}
+      <tr{{if $r.Err}} class="bad"{{end}}>
+        <td>{{$name}}</td>
+        <td>{{if $r.Err}}Problem: {{$r.Err}}{{else}}{{$r.Message}}{{end}}</td>
+        <td>{{since $r.Finished}} ago</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>Starting up…</p>
+  {{end}}
+</section>
+{{end}}

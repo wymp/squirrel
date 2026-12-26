@@ -2,10 +2,12 @@ package helper
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -41,9 +43,10 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 // Env is what operations act on; tests point it at temporary directories and a fake runner.
 type Env struct {
-	Run     Runner
-	BootDir string // the boot partition, /boot/firmware
-	RunDir  string // /run, for reboot-required
+	Run         Runner
+	BootDir     string // the boot partition, /boot/firmware
+	RunDir      string // /run, for reboot-required
+	IdentityDir string // the unit's root-only identity, /var/lib/squirrel/identity
 }
 
 // Systemctl is systemctl's path on Debian.
@@ -87,7 +90,56 @@ func Ops(env *Env) []Op {
 		Define("boot.remove-card-files", true, func(context.Context, *NoArgs) (any, error) {
 			return nil, provision.RemoveOwnerFiles(env.BootDir)
 		}),
+		// The setup code is derived from the unit key, which never leaves root (S25): the manager asks whether a code
+		// someone typed is right, and gets only yes or no.
+		Define("identity.check-setup-code", false, func(_ context.Context, a *SetupCodeArgs) (any, error) {
+			b, err := provision.Load(filepath.Join(env.IdentityDir, provision.StateFile))
+			if err != nil {
+				return nil, err
+			}
+			k, err := b.Key()
+			if err != nil {
+				return nil, err
+			}
+			want := normalizeCode(k.SetupCode())
+			got := normalizeCode(a.Code)
+			return SetupCodeResult{OK: subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1}, nil
+		}),
 	}
+}
+
+// SetupCodeArgs is a setup code to check.
+type SetupCodeArgs struct {
+	Code string `json:"code"`
+}
+
+// Validate implements Args.
+func (a *SetupCodeArgs) Validate() error {
+	if len(a.Code) == 0 || len(a.Code) > 64 {
+		return errors.New("a setup code is 12 characters")
+	}
+	return nil
+}
+
+// Redacted implements Redacter: the audit log never holds a code.
+func (a *SetupCodeArgs) Redacted() any { return map[string]string{"code": "[redacted]"} }
+
+// SetupCodeResult says whether the code was right.
+type SetupCodeResult struct {
+	OK bool `json:"ok"`
+}
+
+// normalizeCode ignores case, spaces and dashes: people type the card's code in all sorts of ways.
+func normalizeCode(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '-' || r == ' ' || r == '\t':
+			return -1
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		}
+		return r
+	}, s)
 }
 
 // PingResult is ping's answer.

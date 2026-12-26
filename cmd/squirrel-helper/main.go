@@ -167,7 +167,7 @@ func serve(args []string) error {
 			return err
 		}
 	}
-	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run"}
+	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run", IdentityDir: "/var/lib/squirrel/identity"}
 	srv, err := helper.NewServer(helper.Ops(env), allowed, audit)
 	if err != nil {
 		return err

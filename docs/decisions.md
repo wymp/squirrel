@@ -434,6 +434,21 @@ owners and support than ext4 on LVM).
 **History:**
 - 2026-12-25: replaces "one drive per unit" (vision, out of scope) and backlog task 0058, at the author's request.
 
+## S29: The dashboard is rendered on the server, with no JavaScript build (Proposed)
+
+The manager renders its pages with Go's `html/template` and plain CSS, embedded in the binary. JavaScript only where
+a page can't work without it, written directly (no framework, no npm, no build step).
+
+**Why:** correctness, maintainability and collaboration (the author's priorities, S24). Escaping is automatic, a
+strict Content-Security-Policy is easy, and nothing outside Go needs updating. A contributor needs to know Go and
+HTML, nothing else. The pages are forms and status tables; Syncthing's own interface covers the interactive part.
+
+**Rejected:** a single-page app (React, Svelte, …): a second toolchain and dependency tree to keep patched on a
+security-sensitive appliance, for little gain on these pages.
+
+**History:**
+- 2026-12-25: proposed with task 0027.
+
 ---
 
 ## Open questions

@@ -1,0 +1,271 @@
+// Package web is the manager's dashboard (task 0027): the admin login, the dashboard pages, and the auth check Caddy
+// asks before proxying Syncthing's interface (S10).
+//
+// Pages are rendered on the server from html/template with plain CSS: no JavaScript build step, nothing to keep
+// current but Go. Caddy fronts the manager (S10), so the manager listens on localhost and trusts Caddy's
+// X-Forwarded-For only from a loopback peer.
+package web
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/wymp/squirrel/internal/auth"
+	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/version"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// CookieName is the session cookie.
+const CookieName = "squirrel_session"
+
+// PasswordSecret names the admin password's hash in the manager's secrets.
+const PasswordSecret = "admin.password_hash"
+
+// Secrets is the manager's secret store.
+type Secrets interface {
+	Get(name string) (string, bool)
+	Set(name, value string) error
+}
+
+// SetupCodeChecker asks the helper whether a setup code is right (the manager never sees the unit key, S25).
+type SetupCodeChecker func(ctx context.Context, code string) (bool, error)
+
+// Server is the dashboard.
+type Server struct {
+	UnitID         string
+	Config         *config.Store
+	Secrets        Secrets
+	Sessions       *auth.Sessions
+	Limiter        *auth.Limiter
+	CheckSetupCode SetupCodeChecker
+	Results        func() (map[string]reconcile.Result, int)
+	Log            *slog.Logger
+
+	pages map[string]*template.Template
+}
+
+// Handler returns the dashboard's routes.
+func (s *Server) Handler() (http.Handler, error) {
+	if err := s.parse(); err != nil {
+		return nil, err
+	}
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /auth/check", s.authCheck)
+	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
+	mux.Handle("GET /{$}", s.requireLogin(http.HandlerFunc(s.overview)))
+	mux.Handle("GET /syncthing", s.requireLogin(http.HandlerFunc(s.syncthingPage)))
+	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
+	mux.Handle("POST /settings/password", s.requireLogin(http.HandlerFunc(s.changePassword)))
+	return s.secure(mux), nil
+}
+
+func (s *Server) parse() error {
+	s.pages = map[string]*template.Template{}
+	for _, page := range []string{"login", "overview", "syncthing", "password"} {
+		t, err := template.New("layout.html").Funcs(template.FuncMap{
+			"since": func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
+		}).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
+		if err != nil {
+			return fmt.Errorf("web: %s: %w", page, err)
+		}
+		s.pages[page] = t
+	}
+	return nil
+}
+
+// secure adds headers every response gets, and refuses cross-site state changes (CSRF), which also covers Syncthing's
+// API through /auth/check: requests with Syncthing's API key skip Syncthing's own CSRF checks (spike 0005).
+func (s *Server) secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		h.Set("Cache-Control", "no-store")
+		if !safeMethod(r.Method) && !sameOrigin(r) {
+			http.Error(w, "cross-site request refused", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// sameOrigin reports whether a request came from this site's own pages: Sec-Fetch-Site where the browser sends it,
+// otherwise a matching Origin. A request with neither is refused.
+func sameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin":
+		return true
+	case "":
+	default:
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == requestHost(r)
+}
+
+func requestHost(r *http.Request) string {
+	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" && fromLoopback(r) {
+		return fh
+	}
+	return r.Host
+}
+
+func fromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// clientIP is the browser's address: Caddy's X-Forwarded-For (the last hop it added) when Caddy is the peer.
+func clientIP(r *http.Request) string {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if fromLoopback(r) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			return strings.TrimSpace(parts[len(parts)-1])
+		}
+	}
+	return host
+}
+
+func (s *Server) hasPassword() bool {
+	h, ok := s.Secrets.Get(PasswordSecret)
+	return ok && h != ""
+}
+
+func (s *Server) loggedIn(r *http.Request) bool {
+	c, err := r.Cookie(CookieName)
+	return err == nil && s.Sessions.Valid(c.Value)
+}
+
+// requireLogin sends visitors without a session to the login page, and an admin who logged in with the setup code
+// to choose a password before anything else.
+func (s *Server) requireLogin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.loggedIn(r) {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if !s.hasPassword() && r.URL.Path != "/settings/password" {
+			http.Redirect(w, r, "/settings/password", http.StatusSeeOther)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// authCheck answers Caddy's forward_auth for Syncthing's interface: 200 for a logged-in admin with a password set,
+// 401 otherwise. The CSRF check in secure has already run.
+func (s *Server) authCheck(w http.ResponseWriter, r *http.Request) {
+	// forward_auth sends the original method in X-Forwarded-Method; a cross-site state change is refused.
+	if m := r.Header.Get("X-Forwarded-Method"); m != "" && !safeMethod(m) && !sameOrigin(r) {
+		http.Error(w, "cross-site request refused", http.StatusForbidden)
+		return
+	}
+	if !s.loggedIn(r) || !s.hasPassword() {
+		http.Error(w, "log in to the dashboard", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// healthz is for the unit itself (monitoring, tests), not the internet: refused when it came through Caddy.
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	if !fromLoopback(r) || r.Header.Get("X-Forwarded-For") != "" {
+		http.NotFound(w, r)
+		return
+	}
+	results, passes := s.Results()
+	doc := s.Config.Get()
+	writeJSON(w, map[string]any{
+		"status":          "ok",
+		"version":         version.Version,
+		"unit":            doc.Unit.ID,
+		"config_revision": doc.Revision,
+		"passes":          passes,
+		"reconcilers":     results,
+	})
+}
+
+func (s *Server) setSession(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: token, Path: "/",
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+		MaxAge: int(auth.MaxAge / time.Second),
+	})
+}
+
+func (s *Server) clearSession(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: "", Path: "/", HttpOnly: true, Secure: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: -1,
+	})
+}
+
+type pageData struct {
+	Title     string
+	Unit      string
+	Version   string
+	Nav       string
+	LoggedIn  bool
+	Hub       bool
+	Error     string
+	Notice    string
+	FirstRun  bool
+	RetryIn   string
+	Results   map[string]reconcile.Result
+	Passes    int
+	Doc       *config.Document
+	MinLength int
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, status int, d pageData) {
+	d.Unit = s.UnitID
+	d.Version = version.Version
+	d.LoggedIn = s.loggedIn(r)
+	d.Hub = s.Config.Get().Capabilities.SyncHub
+	d.MinLength = auth.MinPasswordLen
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := s.pages[page].Execute(w, d); err != nil && !errors.Is(err, context.Canceled) {
+		s.Log.Error("rendering", "page", page, "err", err)
+	}
+}

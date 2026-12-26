@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wymp/squirrel/internal/provision"
 )
 
 type fakeRunner struct {
@@ -356,5 +358,41 @@ func TestExecRunner(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(out), "/usr/sbin:/usr/bin") {
 		t.Errorf("environment not minimal: %q", out)
+	}
+}
+
+func TestCheckSetupCode(t *testing.T) {
+	h := start(t, me())
+	h.env.IdentityDir = filepath.Join(filepath.Dir(h.env.BootDir), "identity")
+	b, err := provision.New(time.Now(), provision.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := b.Marshal()
+	os.MkdirAll(h.env.IdentityDir, 0o700)
+	os.WriteFile(filepath.Join(h.env.IdentityDir, provision.StateFile), data, 0o600)
+	k, _ := b.Key()
+	code := k.SetupCode()
+
+	for _, tc := range []struct {
+		in string
+		ok bool
+	}{
+		{code, true},
+		{strings.ToUpper(code), true},
+		{strings.ReplaceAll(code, "-", ""), true},
+		{" " + strings.ReplaceAll(code, "-", " ") + " ", true},
+		{code[:len(code)-1] + "x", false},
+	} {
+		var res SetupCodeResult
+		if err := call(t, h, "identity.check-setup-code", SetupCodeArgs{Code: tc.in}, &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.OK != tc.ok {
+			t.Errorf("%q: ok = %v", tc.in, res.OK)
+		}
+	}
+	if strings.Contains(h.auditLog(), code) || strings.Contains(h.auditLog(), strings.ReplaceAll(code, "-", "")) {
+		t.Error("setup code in the audit log")
 	}
 }

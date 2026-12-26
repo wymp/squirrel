@@ -1,6 +1,6 @@
 // Command squirrel-manager is squirrel's unprivileged service (decision S13): the setup wizard, the dashboard, the
-// API and the reconcilers. So far: a health endpoint, and the reconciler runner with the Syncthing reconciler (task
-// 0029); the dashboard and wizard come in later tasks.
+// API and the reconcilers. So far: the dashboard with the admin login (task 0027), and the reconciler runner with the
+// Syncthing reconciler (task 0029); the setup wizard comes with task 0016.
 package main
 
 import (
@@ -16,12 +16,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/version"
+	"github.com/wymp/squirrel/internal/web"
 )
 
 func main() {
@@ -31,6 +33,7 @@ func main() {
 	configFile := flag.String("config", "/var/lib/squirrel/manager/config.json", "the desired-state document")
 	secretsFile := flag.String("secrets", "/var/lib/squirrel/manager/secrets.json", "the manager's secrets")
 	helperSocket := flag.String("helper", helper.DefaultSocket, "squirrel-helper's socket")
+	sessionsFile := flag.String("sessions", "/var/lib/squirrel/manager/sessions.json", "the admin's login sessions")
 	syncthingEnv := flag.String("syncthing-env", "/var/lib/squirrel/manager/syncthing.env", "Syncthing's environment file (its API key), read by systemd")
 	flag.Parse()
 
@@ -53,7 +56,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
 		os.Exit(1)
 	}
-	services := helper.Services{Client: &helper.Client{Socket: *helperSocket}}
+	helperClient := &helper.Client{Socket: *helperSocket}
+	services := helper.Services{Client: helperClient}
 	runner := reconcile.NewRunner(*interval,
 		&syncthing.Reconciler{
 			Config:   store.Get,
@@ -67,9 +71,33 @@ func main() {
 	store.Subscribe(func(*config.Document) { runner.Trigger() })
 	go runner.Run(ctx)
 
+	sessions, err := auth.OpenSessions(*sessionsFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
+		os.Exit(1)
+	}
+	dashboard := &web.Server{
+		UnitID:   string(unit.UnitID),
+		Config:   store,
+		Secrets:  secrets,
+		Sessions: sessions,
+		Limiter:  auth.NewLimiter(),
+		CheckSetupCode: func(ctx context.Context, code string) (bool, error) {
+			var res helper.SetupCodeResult
+			err := helperClient.Call(ctx, "identity.check-setup-code", helper.SetupCodeArgs{Code: code}, &res)
+			return res.OK, err
+		},
+		Results: runner.Results,
+		Log:     log,
+	}
+	handler, err := dashboard.Handler()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
+		os.Exit(1)
+	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           newMux(store, runner),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -83,24 +111,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
 		os.Exit(1)
 	}
-}
-
-func newMux(store *config.Store, runner *reconcile.Runner) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		results, passes := runner.Results()
-		doc := store.Get()
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":          "ok",
-			"version":         version.Version,
-			"unit":            doc.Unit.ID,
-			"config_revision": doc.Revision,
-			"passes":          passes,
-			"reconcilers":     results,
-		})
-	})
-	return mux
 }
 
 func readUnit(path string) (provision.Public, error) {

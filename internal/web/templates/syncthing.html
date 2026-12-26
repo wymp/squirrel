@@ -1,0 +1,8 @@
+{{define "content"}}
+<h1 class="visually-hidden">Syncthing</h1>
+{{if .Hub}}
+<iframe class="syncthing" src="/syncthing/" title="Syncthing"></iframe>
+{{else}}
+<section class="card"><p>This unit isn't a sync hub.</p></section>
+{{end}}
+{{end}}
