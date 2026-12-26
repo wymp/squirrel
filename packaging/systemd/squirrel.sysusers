@@ -1,2 +1,4 @@
 # The unprivileged user the squirrel manager runs as (S13).
 u squirrel - "Squirrel manager" /var/lib/squirrel/manager /usr/sbin/nologin
+# Syncthing, on a sync hub (task 0029).
+u squirrel-syncthing - "Squirrel Syncthing" /var/lib/squirrel/syncthing /usr/sbin/nologin

@@ -1,6 +1,6 @@
 // Command squirrel-manager is squirrel's unprivileged service (decision S13): the setup wizard, the dashboard, the
-// API and the reconcilers. This is its skeleton (plan task 0007): an HTTP server with a health endpoint and the
-// reconciler runner; the dashboard, wizard and real reconcilers come in later tasks.
+// API and the reconcilers. So far: a health endpoint, and the reconciler runner with the Syncthing reconciler (task
+// 0029); the dashboard and wizard come in later tasks.
 package main
 
 import (
@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -27,6 +29,9 @@ func main() {
 	interval := flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile even without changes")
 	unitFile := flag.String("unit", "/var/lib/squirrel/unit.json", "the unit's public facts, written by squirrel-helper firstboot")
 	configFile := flag.String("config", "/var/lib/squirrel/manager/config.json", "the desired-state document")
+	secretsFile := flag.String("secrets", "/var/lib/squirrel/manager/secrets.json", "the manager's secrets")
+	helperSocket := flag.String("helper", helper.DefaultSocket, "squirrel-helper's socket")
+	syncthingEnv := flag.String("syncthing-env", "/var/lib/squirrel/manager/syncthing.env", "Syncthing's environment file (its API key), read by systemd")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -43,7 +48,22 @@ func main() {
 		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
 		os.Exit(1)
 	}
-	runner := reconcile.NewRunner(*interval)
+	secrets, err := config.OpenSecrets(*secretsFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
+		os.Exit(1)
+	}
+	services := helper.Services{Client: &helper.Client{Socket: *helperSocket}}
+	runner := reconcile.NewRunner(*interval,
+		&syncthing.Reconciler{
+			Config:   store.Get,
+			Secrets:  secrets,
+			Services: services,
+			EnvFile:  *syncthingEnv,
+			URL:      "http://" + syncthing.GUIAddress,
+			SyncDir:  syncthing.SyncDir,
+		},
+	)
 	store.Subscribe(func(*config.Document) { runner.Trigger() })
 	go runner.Run(ctx)
 

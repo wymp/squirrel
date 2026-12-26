@@ -56,9 +56,22 @@ func Ops(env *Env) []Op {
 			return PingResult{Version: version.Version}, nil
 		}),
 		Define("service.status", false, func(ctx context.Context, a *ServiceArgs) (any, error) {
-			// is-active exits non-zero for anything but "active"; the state is still printed.
-			out, _ := env.Run.Run(ctx, Systemctl, "is-active", "--", a.Unit)
-			return ServiceStatus{Unit: a.Unit, State: strings.TrimSpace(string(out))}, nil
+			// is-active and is-enabled exit non-zero for anything but yes; the state is still printed.
+			active, _ := env.Run.Run(ctx, Systemctl, "is-active", "--", a.Unit)
+			enabled, _ := env.Run.Run(ctx, Systemctl, "is-enabled", "--", a.Unit)
+			return ServiceStatus{
+				Unit:    a.Unit,
+				State:   strings.TrimSpace(string(active)),
+				Enabled: strings.TrimSpace(string(enabled)) == "enabled",
+			}, nil
+		}),
+		Define("service.enable", true, func(ctx context.Context, a *ServiceArgs) (any, error) {
+			_, err := env.Run.Run(ctx, Systemctl, "enable", "--now", "--", a.Unit)
+			return nil, err
+		}),
+		Define("service.disable", true, func(ctx context.Context, a *ServiceArgs) (any, error) {
+			_, err := env.Run.Run(ctx, Systemctl, "disable", "--now", "--", a.Unit)
+			return nil, err
 		}),
 		Define("service.restart", true, func(ctx context.Context, a *ServiceArgs) (any, error) {
 			_, err := env.Run.Run(ctx, Systemctl, "restart", "--", a.Unit)
@@ -99,10 +112,12 @@ func (a *ServiceArgs) Validate() error {
 	return nil
 }
 
-// ServiceStatus is service.status's answer: systemd's ActiveState ("active", "failed", "inactive", ...).
+// ServiceStatus is service.status's answer: systemd's ActiveState ("active", "failed", "inactive", ...), and whether
+// the unit starts at boot.
 type ServiceStatus struct {
-	Unit  string `json:"unit"`
-	State string `json:"state"`
+	Unit    string `json:"unit"`
+	State   string `json:"state"`
+	Enabled bool   `json:"enabled"`
 }
 
 // RebootArgs says why the unit is restarting; it's shown to anyone logged in and recorded in the journal.

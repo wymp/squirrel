@@ -1,0 +1,36 @@
+[Unit]
+Description=Squirrel: Syncthing, the sync hub (S10)
+Documentation=https://github.com/wymp/squirrel
+After=network-online.target squirrel-firstboot.service
+Wants=network-online.target
+# The data volume must be mounted first; task 0022 makes this a full guard. Syncthing's own folder markers already
+# stop a folder whose drive is missing.
+RequiresMountsFor=/srv/squirrel/data
+
+[Service]
+User=squirrel-syncthing
+Group=squirrel-syncthing
+# Root, before dropping privileges: install the unit's identity, create the configuration the first time.
+ExecStartPre=+/usr/sbin/squirrel-helper syncthing-prepare
+# The API key is the manager's (STGUIAPIKEY); systemd reads the file as root.
+EnvironmentFile=/var/lib/squirrel/manager/syncthing.env
+Environment=STNOUPGRADE=1
+ExecStart=/usr/libexec/squirrel/syncthing serve --home=/var/lib/squirrel/syncthing --no-browser --no-restart --gui-address=127.0.0.1:8384 --log-file=-
+Restart=on-failure
+RestartSec=10s
+SuccessExitStatus=3 4
+RestartForceExitStatus=3 4
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# "-": the data volume may not exist yet on a fresh unit; Syncthing then has nowhere to put folders but its home.
+ReadWritePaths=/var/lib/squirrel/syncthing -/srv/squirrel/data
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

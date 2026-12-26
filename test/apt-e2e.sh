@@ -43,8 +43,9 @@ mkdir -p "$tmp/v1" "$tmp/v2"
 for v in 0.1.0 0.2.0; do
   make --no-print-directory deb ARCH=amd64 DEB_VERSION="$v" VERSION="v$v" >/dev/null
 done
-cp dist/squirrel-archive-keyring_*.deb dist/squirrel_0.1.0_amd64.deb "$tmp/v1/"
-cp dist/squirrel-archive-keyring_*.deb dist/squirrel_0.2.0_amd64.deb "$tmp/v2/"
+scripts/package-tool syncthing amd64 >/dev/null
+cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel_0.1.0_amd64.deb "$tmp/v1/"
+cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel_0.2.0_amd64.deb "$tmp/v2/"
 publish() { # DEBDIR
   SIGNING_KEY="$fpr" scripts/apt-repo "$tmp/site/apt" stable="$1" >/dev/null
   cp dist/keyring/squirrel-archive-keyring.asc "$tmp/site/apt/"
@@ -85,6 +86,20 @@ grep -q '"state":"active"' <<<"$(out 'runuser -u squirrel -- squirrel-helper cal
 grep -q 'permission denied' <<<"$(in_unit 'runuser -u nobody -- squirrel-helper call ping' 2>&1 || true)" \
   || fail "another user reached the helper"
 echo "ok: 0.1.0 installed, manager up, unit card written, helper answers only the manager"
+
+step "becoming a sync hub starts Syncthing with the unit's identity"
+in_unit 'mkdir -p /srv/squirrel/data && systemctl stop squirrel-manager &&
+  sed -i "s/\"sync_hub\": false/\"sync_hub\": true/" /var/lib/squirrel/manager/config.json &&
+  systemctl start squirrel-manager'
+for _ in $(seq 30); do grep -q '"Message":"running' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+grep -qx active <<<"$(out 'systemctl is-active squirrel-syncthing')" || fail "Syncthing isn't running"
+device="$(out 'sed -n "s/.*\"syncthing_device_id\": \"\([^\"]*\)\".*/\1/p" /var/lib/squirrel/unit.json')"
+# shellcheck disable=SC2016 # expands inside the unit
+grep -qF "$device" <<<"$(out 'curl -fs -H "X-API-Key: $(sed -n "s/^STGUIAPIKEY=//p" /var/lib/squirrel/manager/syncthing.env)" 127.0.0.1:8384/rest/system/status')" \
+  || fail "Syncthing doesn't have the unit's device ID ($device)"
+grep -qx 403 <<<"$(out 'curl -s -o /dev/null -w "%{http_code}" 127.0.0.1:8384/rest/config/options')" \
+  || fail "Syncthing's API answered without the key"
+echo "ok: Syncthing runs as the hub, with the unit's device ID, and refuses requests without the key"
 
 step "unattended update to 0.2.0"
 publish "$tmp/v2"

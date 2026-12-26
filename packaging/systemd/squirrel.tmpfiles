@@ -2,3 +2,4 @@
 d /var/lib/squirrel           0755 root     root     -
 d /var/lib/squirrel/identity  0700 root     root     -
 d /var/lib/squirrel/manager   0700 squirrel squirrel -
+d /var/lib/squirrel/syncthing 0700 squirrel-syncthing squirrel-syncthing -

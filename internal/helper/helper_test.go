@@ -193,10 +193,20 @@ func TestServiceOps(t *testing.T) {
 	if st.State != "failed" {
 		t.Errorf("state = %q", st.State)
 	}
+	h.runner.out, h.runner.err = "", nil
+	if err := call(t, h, "service.enable", ServiceArgs{Unit: "squirrel-syncthing.service"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(t, h, "service.disable", ServiceArgs{Unit: "squirrel-syncthing.service"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	want := [][]string{
 		{Systemctl, "restart", "--", "squirrel-syncthing.service"},
 		{Systemctl, "restart", "--", "squirrel-restic-check@home.service"},
 		{Systemctl, "is-active", "--", "squirrel-caddy.service"},
+		{Systemctl, "is-enabled", "--", "squirrel-caddy.service"},
+		{Systemctl, "enable", "--now", "--", "squirrel-syncthing.service"},
+		{Systemctl, "disable", "--now", "--", "squirrel-syncthing.service"},
 	}
 	if !reflect.DeepEqual(h.runner.calls, want) {
 		t.Errorf("calls = %q\nwant    %q", h.runner.calls, want)

@@ -23,6 +23,8 @@ depends:
   - squirrel-archive-keyring
   # Installs updates every day (S23); configured by /etc/apt/apt.conf.d/52squirrel.
   - unattended-upgrades
+  # The bundled tools (S23): Syncthing for a sync hub.
+  - squirrel-syncthing
 
 contents:
   - src: bin/linux-${ARCH}/squirrel-manager
@@ -35,6 +37,8 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-firstboot.service
   - src: packaging/systemd/squirrel-manager.service
     dst: /usr/lib/systemd/system/squirrel-manager.service
+  - src: packaging/systemd/squirrel-syncthing.service
+    dst: /usr/lib/systemd/system/squirrel-syncthing.service
   - src: packaging/systemd/squirrel-helper.socket
     dst: /usr/lib/systemd/system/squirrel-helper.socket
   - src: packaging/systemd/squirrel-helper.service

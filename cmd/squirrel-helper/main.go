@@ -21,6 +21,7 @@ import (
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -34,6 +35,9 @@ Usage:
   squirrel-helper serve [--socket /run/squirrel/helper.sock] [--manager-user squirrel] [--boot /boot/firmware]
         Answer the manager's requests. Uses the socket systemd passes (squirrel-helper.socket) if there is one.
         Only root and the manager's user may connect; every request goes to the audit log (the journal).
+  squirrel-helper syncthing-prepare
+        Before Syncthing starts (squirrel-syncthing.service): install the unit's Syncthing identity, create its
+        configuration the first time, and make the sync directory on the data volume.
   squirrel-helper call OP [ARGS-JSON]
         Send one request to the running helper and print the result (for maintainers and tests).
   squirrel-helper version
@@ -96,6 +100,18 @@ func run(args []string) error {
 		return nil
 	case "serve":
 		return serve(args[1:])
+	case "syncthing-prepare":
+		changed, err := syncthing.Prepare(syncthing.PrepareOptions{
+			Home:        syncthing.Home,
+			IdentityDir: "/var/lib/squirrel/identity",
+			DataRoot:    syncthing.DataRoot,
+			User:        syncthing.User,
+			Binary:      syncthing.Binary,
+		})
+		if err == nil && changed {
+			fmt.Println("syncthing: prepared")
+		}
+		return err
 	case "call":
 		if len(args) < 2 || len(args) > 3 {
 			return errors.New("usage: squirrel-helper call OP [ARGS-JSON]")
