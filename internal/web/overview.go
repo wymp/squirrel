@@ -11,6 +11,7 @@ import (
 	"github.com/wymp/squirrel/internal/metrics"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 )
 
 // The overview (task 0028): the owner's view at a glance. The unit's health and space, Syncthing's devices and
@@ -23,6 +24,7 @@ type overviewData struct {
 	SyncErr   string
 	Connected int // devices connected now
 	Backups   []backupCell
+	Targets   []overviewTarget
 	NextRun   time.Time
 	Sources   int       // computers and hubs backing up here
 	LastHere  time.Time // the newest backup here
@@ -35,6 +37,12 @@ type backupCell struct {
 	Set, Dest string
 	Latest    *backup.Result
 	LastOK    time.Time
+}
+
+// overviewTarget is a hub's target and its space as it last said (task 0043).
+type overviewTarget struct {
+	ID, Name string
+	Space    *usage.Estimate
 }
 
 // OK reports whether the newest run made a complete snapshot.
@@ -133,6 +141,9 @@ func (s *Server) overviewBackups(ctx context.Context, doc *config.Document, o *o
 	}
 	for _, set := range job.Sets {
 		for _, dest := range job.Destinations {
+			if !dest.Takes(set.ID) {
+				continue
+			}
 			p := pair{set.ID, dest.ID}
 			o.Backups = append(o.Backups, backupCell{Set: set.Name, Dest: dest.Name, Latest: latest[p], LastOK: lastOK[p]})
 		}
@@ -140,6 +151,18 @@ func (s *Server) overviewBackups(ctx context.Context, doc *config.Document, o *o
 	sort.SliceStable(o.Backups, func(i, j int) bool { return o.Backups[i].Set < o.Backups[j].Set })
 	if len(job.Destinations) > 0 {
 		o.NextRun = nextRun(doc, timeNow())
+	}
+	for _, d := range job.Destinations {
+		if d.ID == config.SelfSourceID && s.Usage != nil {
+			continue // this unit's own space is in its card
+		}
+		t := overviewTarget{ID: d.ID, Name: d.Name}
+		if s.TargetSpace != nil {
+			if w, ok := s.TargetSpace(d.ID); ok && w.Status != nil {
+				t.Space = w.Status.Space
+			}
+		}
+		o.Targets = append(o.Targets, t)
 	}
 }
 

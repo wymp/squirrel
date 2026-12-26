@@ -13,6 +13,8 @@ import (
 )
 
 func TestFactoryReset(t *testing.T) {
+	defer func(d time.Duration) { ResetDelay = d }(ResetDelay)
+	ResetDelay = 0
 	root := t.TempDir()
 	for _, f := range []string{"manager/config.json", "manager/secrets.json", "syncthing/config.xml", "syncthing/index-v0.14.0.db/x",
 		"backup/history.jsonl", "restore/status.json", "identity/bundle.json", "caddy/certificates/x", "unit.json", "rollback.json"} {

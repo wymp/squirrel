@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/wymp/squirrel/internal/storage"
 )
@@ -34,8 +35,17 @@ var ResetDirs = []string{
 	"restore-job", "restore",
 }
 
+// ResetDelay is how long a reset waits before stopping the manager, so the manager's answer to the owner ("The unit
+// is resetting") reaches their browser first.
+var ResetDelay = 3 * time.Second
+
 // FactoryReset does a reset, in ResetUnit. stateRoot is /var/lib/squirrel.
 func FactoryReset(ctx context.Context, run Runner, pool *storage.Pool, stateRoot string, erase bool) error {
+	select {
+	case <-time.After(ResetDelay):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	for _, unit := range ResetServices {
 		if _, err := run.Run(ctx, Systemctl, "stop", "--", unit); err != nil {
 			return fmt.Errorf("stopping %s: %w", unit, err)

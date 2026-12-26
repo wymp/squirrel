@@ -197,6 +197,8 @@ type BackupOptions struct {
 	// Parent, if set, is the snapshot to compare against; otherwise restic picks the latest with the same paths,
 	// host and tags.
 	Parent string
+	// LimitUpload limits the upload to the repository, in KiB/s; 0 is no limit.
+	LimitUpload int
 	// Extra arguments, for options squirrel doesn't model (tests, tuning).
 	Extra []string
 }
@@ -233,6 +235,9 @@ func (r *Runner) Backup(ctx context.Context, repo Repo, opts BackupOptions) (*Su
 	}
 	if opts.Parent != "" {
 		args = append(args, "--parent", opts.Parent)
+	}
+	if opts.LimitUpload > 0 {
+		args = append(args, "--limit-upload", strconv.Itoa(opts.LimitUpload))
 	}
 	args = append(args, opts.Extra...)
 	args = append(args, "--")

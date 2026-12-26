@@ -269,6 +269,13 @@ func TestBackupsValidation(t *testing.T) {
 		{Backups{Time: "03:15", Destinations: []Destination{dest}}, true},
 		{Backups{Time: "3am"}, false},
 		{Backups{Destinations: []Destination{dest, dest}}, false},
+		{Backups{Destinations: []Destination{withSettings(dest, DestSettings{Skip: []string{"folder-abcd-1234", "inbox-cccccc"}, UploadKiB: 1221})}}, true},
+		{Backups{Destinations: []Destination{withSettings(dest, DestSettings{UploadKiB: -1})}}, false},
+		{Backups{Destinations: []Destination{withSettings(dest, DestSettings{UploadKiB: MaxUploadKiB + 1})}}, false},
+		{Backups{Destinations: []Destination{withSettings(dest, DestSettings{Skip: []string{""}})}}, false},
+		{Backups{Destinations: []Destination{withSettings(dest, DestSettings{Skip: []string{"a\nb"}})}}, false},
+		{Backups{Self: DestSettings{Skip: []string{"folder-x"}}}, true},
+		{Backups{Self: DestSettings{UploadKiB: -5}}, false},
 		{Backups{Destinations: []Destination{{ID: "x-aaaaaa", Name: "x", URL: "rest:http://t.example/restic/u/", User: "hub-bbbbbb"}}}, false},
 		{Backups{Destinations: []Destination{{ID: "x-aaaaaa", Name: "x", URL: "rest:http://127.0.0.1:8085/hub-bbbbbb/", User: "hub-bbbbbb"}}}, true},
 		{Backups{Destinations: []Destination{{ID: "x-aaaaaa", Name: "x", URL: "rest:https://u:p@t.example/restic/u/", User: "hub-bbbbbb"}}}, false},
@@ -285,3 +292,5 @@ func TestBackupsValidation(t *testing.T) {
 		}
 	}
 }
+
+func withSettings(d Destination, s DestSettings) Destination { d.DestSettings = s; return d }

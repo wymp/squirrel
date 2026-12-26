@@ -47,7 +47,9 @@ type Sources struct {
 	Storage      func(ctx context.Context) (*storage.Status, error)
 	Updates      func() *updates.Status
 	Usage        func() *usage.Estimate
-	Now          func() time.Time
+	// TargetSpace is what each of a hub's targets last said about its space.
+	TargetSpace func(id string) (target.Watched, bool)
+	Now         func() time.Time
 }
 
 // Current returns the problems as they stand.
@@ -82,8 +84,8 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 			for _, set := range job.Sets {
 				for _, d := range job.Destinations {
 					p := pair{set.ID, d.ID}
-					if !any[p] {
-						continue // never run yet
+					if !any[p] || !d.Takes(set.ID) {
+						continue // never run yet, or not sent there
 					}
 					where := fmt.Sprintf("%s to %s", set.Name, d.Name)
 					if r := latest[p]; !r.OK() {
@@ -181,6 +183,27 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 				add(notify.Alert{Key: "storage:space", Title: "The data drive will be full soon", Message: fmt.Sprintf(
 					"At the rate it has grown lately (%s a day), the data volume fills in about %s, around %s. Add a drive for space soon.",
 					usage.Human(int64(e.Rate)), usage.Days(e.DaysLeft()), e.Full.Local().Format("2 January")), Grace: Grace})
+			}
+		}
+	}
+
+	// A hub's targets filling up (task 0043), by what each last said.
+	if doc.Capabilities.SyncHub && s.TargetSpace != nil {
+		for _, d := range doc.Backups.Destinations {
+			w, ok := s.TargetSpace(d.ID)
+			if !ok || w.Status == nil || w.Status.Space == nil {
+				continue
+			}
+			e := w.Status.Space
+			switch {
+			case e.Percent() >= FullPercent:
+				add(notify.Alert{Key: "target-space:" + d.ID, Title: "A backup target is nearly full", Message: fmt.Sprintf(
+					"%s: %.0f%% of its data volume is used; %s is left. Add a drive to it, or take sets off it (Backups → %s).",
+					d.Name, e.Percent(), usage.Human(e.Free), d.Name), Grace: Grace})
+			case !e.Full.IsZero() && e.DaysLeft() < FullDays:
+				add(notify.Alert{Key: "target-space:" + d.ID, Title: "A backup target will be full soon", Message: fmt.Sprintf(
+					"%s: at the rate it has grown lately (%s a day), it fills in about %s, around %s. Add a drive to it soon.",
+					d.Name, usage.Human(int64(e.Rate)), usage.Days(e.DaysLeft()), e.Full.Local().Format("2 January")), Grace: Grace})
 			}
 		}
 	}

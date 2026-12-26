@@ -251,6 +251,8 @@ type Source struct {
 	Created time.Time `json:"created"`
 	// Revoked sources can no longer connect; their repositories are kept until the owner deletes them.
 	Revoked bool `json:"revoked,omitempty"`
+	// PasswordChanged is when the owner last gave its account a new rest-server password (task 0047).
+	PasswordChanged time.Time `json:"password_changed,omitzero"`
 	// Retention is a client's policy, set on the target (a hub's sets carry their own in their snapshots).
 	Retention Retention `json:"retention,omitzero"`
 }
@@ -412,6 +414,35 @@ type Backups struct {
 	// Folders holds settings for the folder sets, by Syncthing folder ID; a folder without an entry uses the default
 	// retention.
 	Folders map[string]FolderBackup `json:"folders,omitempty"`
+	// Self is the settings for this unit's own copy, when it's also a target.
+	Self DestSettings `json:"self,omitzero"`
+}
+
+// DestSettings are what the owner chooses per target (task 0043).
+type DestSettings struct {
+	// Skip lists the sets not sent to this target, by set ID ("folder-" and the Syncthing folder ID, or a path set's
+	// ID). New sets go to every target.
+	Skip []string `json:"skip,omitempty"`
+	// UploadKiB limits the upload to this target, in KiB/s; 0 is no limit.
+	UploadKiB int `json:"upload_kib,omitempty"`
+}
+
+// Takes reports whether a set goes to the target.
+func (d DestSettings) Takes(setID string) bool { return !slices.Contains(d.Skip, setID) }
+
+// MaxUploadKiB bounds a target's upload limit (about 1 GB/s, past any home connection).
+const MaxUploadKiB = 1 << 20
+
+func (d DestSettings) check() error {
+	if d.UploadKiB < 0 || d.UploadKiB > MaxUploadKiB {
+		return fmt.Errorf("upload limit %d KiB/s", d.UploadKiB)
+	}
+	for _, id := range d.Skip {
+		if id == "" || len(id) > 300 || strings.ContainsFunc(id, unicode.IsControl) {
+			return fmt.Errorf("skipped set %q", id)
+		}
+	}
+	return nil
 }
 
 // Destination is a repository on a backup target.
@@ -424,6 +455,7 @@ type Destination struct {
 	Created time.Time `json:"created"`
 	// Relay is the target's unit ID when it's reached through this hub's tunnel.
 	Relay string `json:"relay,omitempty"`
+	DestSettings
 }
 
 // DestRESTSecret and DestRepoSecret name a destination's secrets.
@@ -470,6 +502,9 @@ func (b Backups) check() error {
 	if b.Time != "" && !hhmm.MatchString(b.Time) {
 		return fmt.Errorf("time %q: want HH:MM", b.Time)
 	}
+	if err := b.Self.check(); err != nil {
+		return fmt.Errorf("this unit's copy: %w", err)
+	}
 	ids := map[string]bool{}
 	for _, d := range b.Destinations {
 		switch {
@@ -483,6 +518,9 @@ func (b Backups) check() error {
 			return fmt.Errorf("destination %s: account %q", d.ID, d.User)
 		case strings.TrimSpace(d.Name) == "" || len(d.Name) > 64 || strings.ContainsFunc(d.Name, unicode.IsControl):
 			return fmt.Errorf("destination %s: a name of 1 to 64 characters", d.ID)
+		}
+		if err := d.DestSettings.check(); err != nil {
+			return fmt.Errorf("destination %s: %w", d.ID, err)
 		}
 		ids[d.ID] = true
 	}

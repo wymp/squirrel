@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/wymp/squirrel/internal/restic"
@@ -105,6 +106,10 @@ func (g Guard) Check(now Size, last *restic.Snapshot) error {
 type Destination struct {
 	ID, Name string
 	Repo     restic.Repo
+	// Skip lists the sets that don't go to this destination.
+	Skip []string
+	// LimitUpload is the upload limit, in KiB/s; 0 is none.
+	LimitUpload int
 }
 
 // Result is one set's run to one destination.
@@ -162,6 +167,9 @@ func (r *Runner) Run(ctx context.Context, sets []Planned, dests []Destination) [
 			size, setErr = Measure(ctx, set)
 		}
 		for _, dest := range dests {
+			if slices.Contains(dest.Skip, set.ID) {
+				continue
+			}
 			res := Result{Set: set.ID, Destination: dest.ID, Start: time.Now().UTC()}
 			if setErr != nil {
 				if errors.Is(setErr, ErrMarkerMissing) {
@@ -230,6 +238,7 @@ func (r *Runner) one(ctx context.Context, set Planned, size Size, dest Destinati
 	}
 	sum, err := r.Restic.Backup(ctx, dest.Repo, restic.BackupOptions{
 		Paths: []string{set.Path}, Excludes: ExcludePatterns(set.Excludes), Tags: tags, Host: r.Host,
+		LimitUpload: dest.LimitUpload,
 	})
 	if sum != nil {
 		res.Snapshot, res.Files, res.Bytes, res.Added = sum.SnapshotID, sum.TotalFilesProcessed, sum.TotalBytesProcessed, sum.DataAddedPacked

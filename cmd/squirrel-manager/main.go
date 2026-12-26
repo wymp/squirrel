@@ -127,7 +127,8 @@ func main() {
 		os.Exit(1)
 	}
 	tunnels := tunnel.NewServer(hostKey, log)
-	relays := &relay.Reconciler{Config: store.Get, Secrets: secrets, Server: tunnels, LocalAddr: target.Listen, Log: log}
+	// A relayed target's tunnel reaches the front: its status for the hub, and rest-server for the rest.
+	relays := &relay.Reconciler{Config: store.Get, Secrets: secrets, Server: tunnels, LocalAddr: target.FrontListen, Log: log}
 	storageRec := &storage.Reconciler{Pool: drives}
 	usageRec := &usage.Reconciler{
 		Storage:      drives.Status,
@@ -156,6 +157,36 @@ func main() {
 		Uptime:     updates.ProcUptime,
 		RolledBack: rollback.Latest,
 	}
+	// What this unit, as a target, tells the hubs backing up to it; and, as a hub, what its targets tell it.
+	spaceHandler := target.StatusHandler(store.Get, secrets, usageRec.Latest)
+	targetSpace := &target.Watcher{
+		Dests: func(ctx context.Context) ([]target.Dest, error) {
+			if !store.Get().Capabilities.SyncHub {
+				return nil, nil
+			}
+			job, err := backups.Job(ctx)
+			if err != nil || job == nil {
+				return nil, err
+			}
+			var out []target.Dest
+			for _, d := range job.Destinations {
+				if d.ID != config.SelfSourceID {
+					out = append(out, target.Dest{ID: d.ID, URL: d.URL, User: d.User, Password: d.RESTPassword})
+				}
+			}
+			return out, nil
+		},
+		HTTP: &http.Client{Timeout: 30 * time.Second},
+		Log:  log,
+	}
+	go targetSpace.Run(ctx)
+	go func() {
+		front := &http.Server{Addr: target.FrontListen, Handler: target.Front(spaceHandler, target.Listen), ReadHeaderTimeout: 30 * time.Second}
+		go func() { <-ctx.Done(); front.Close() }()
+		if err := front.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("the relay front", "err", err)
+		}
+	}()
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
 		Config:       store.Get,
@@ -167,6 +198,7 @@ func main() {
 		Storage:      drives.Status,
 		Updates:      updatesRec.Status,
 		Usage:        usageRec.Latest,
+		TargetSpace:  targetSpace.Get,
 	}}
 	unitMetrics := metrics.Sources{
 		Usage:        usageRec.Latest,
@@ -208,7 +240,7 @@ func main() {
 		// Last: it reports on the others.
 		alertsRec,
 	)
-	store.Subscribe(func(*config.Document) { runner.Trigger() })
+	store.Subscribe(func(*config.Document) { runner.Trigger(); targetSpace.Trigger() })
 	go runner.Run(ctx)
 	// A drive pulled from a running unit is noticed within half a minute, not at the next pass (task 0022).
 	go func() {
@@ -256,6 +288,8 @@ func main() {
 		SyncthingImport: system.ImportSyncthing,
 		Metrics:         unitMetrics.Write,
 		Usage:           usageRec.Latest,
+		SpaceHandler:    spaceHandler,
+		TargetSpace:     targetSpace.Get,
 		FactoryReset:    system.FactoryReset,
 		Health:          func() metrics.Health { return metrics.ReadHealth("", "") },
 		Syncthing: func() *syncthing.Client {

@@ -162,10 +162,18 @@ func TestReal(t *testing.T) {
 	}
 	rr := &restic.Runner{Binary: bin, CacheDir: filepath.Join(dir, "cache")}
 	repo := restic.Repo{Location: filepath.Join(dir, "repo"), Password: "pw"}
-	dests := []Destination{{ID: "t1", Repo: repo}, {ID: "dead", Repo: restic.Repo{Location: "rest:http://127.0.0.1:1/x/", Password: "p"}}}
+	repo2 := restic.Repo{Location: filepath.Join(dir, "repo2"), Password: "pw"}
+	dests := []Destination{{ID: "t1", Repo: repo}, {ID: "dead", Repo: restic.Repo{Location: "rest:http://127.0.0.1:1/x/", Password: "p"}},
+		{ID: "t2", Repo: repo2, Skip: []string{"other"}, LimitUpload: 50000}}
 	r := &Runner{Restic: rr, Host: "squirrel-0a1b2c3d", HTTP: &http.Client{Timeout: 2 * time.Second}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	results := r.Run(ctx, plan, dests)
+	if len(results) != 3*len(plan)-1 {
+		t.Errorf("%d results for %d sets to 3 destinations, one set skipped on one", len(results), len(plan))
+	}
 	for _, res := range results {
+		if res.Destination == "t2" && res.Set == "other" {
+			t.Errorf("a skipped set went to the destination: %+v", res)
+		}
 		if res.Destination == "dead" {
 			if res.Err == "" || res.Snapshot != "" {
 				t.Errorf("unreachable destination: %+v", res)
@@ -175,6 +183,10 @@ func TestReal(t *testing.T) {
 		if !res.OK() {
 			t.Fatalf("%+v", res)
 		}
+	}
+
+	if s2, _ := rr.Snapshots(ctx, repo2); len(s2) != len(plan)-1 {
+		t.Errorf("%d snapshots on the second destination, want %d", len(s2), len(plan)-1)
 	}
 
 	// Every file exactly once across the sets' snapshots.
@@ -207,7 +219,7 @@ func TestReal(t *testing.T) {
 
 	count := func() int { s, _ := rr.Snapshots(ctx, repo); return len(s) }
 	before := count()
-	one := []Destination{dests[0]}
+	one := dests[:1]
 	// A missing marker: refused, no snapshot.
 	os.RemoveAll(filepath.Join(root, "Other/.stfolder"))
 	res := r.Run(ctx, plan[4:5], one)

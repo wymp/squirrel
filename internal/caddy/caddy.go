@@ -147,6 +147,10 @@ var caddyfile = template.Must(template.New("Caddyfile").Parse(`# Written by squi
 	}
 {{- end}}
 {{- if .Target}}
+	# The target's space, for the hubs that back up here (the manager checks the account, task 0043).
+	handle /restic/*/.squirrel-status {
+		reverse_proxy {{.Manager}}
+	}
 	# The backup target's repositories: rest-server checks each source's account and keeps it to its own (S20).
 	handle_path /restic/* {
 		reverse_proxy {{.RestServer}}

@@ -138,7 +138,7 @@ step "Caddy: HTTPS on the LAN name, Syncthing's GUI behind the dashboard's login
 for _ in $(seq 20); do grep -qx active <<<"$(out 'systemctl is-active squirrel-caddy')" && break; sleep 1; done
 grep -qx active <<<"$(out 'systemctl is-active squirrel-caddy')" || { out 'journalctl -u squirrel-caddy -n 30'; fail "Caddy isn't running"; }
 id="$(out 'sed -n "s/.*\"unit_id\": \"\([^\"]*\)\".*/\1/p" /var/lib/squirrel/unit.json')"
-code="$(out 'sed -n "s/^Setup code:[[:space:]]*//p" /boot/firmware/squirrel-card.txt')"
+setup_code="$(out 'sed -n "s/^Setup code:[[:space:]]*//p" /boot/firmware/squirrel-card.txt')"
 # curl through Caddy, as a browser on the LAN would (the unit's own CA isn't trusted here, hence -k).
 via() { out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar -c /tmp/jar -H 'Origin: https://$id.local' -o /dev/null -w '%{http_code} %{redirect_url}' $1"; }
 grep -q "^200" <<<"$(via "https://$id.local/login")" || fail "no login page over HTTPS"
@@ -148,7 +148,7 @@ grep -q "^303 https://$id.local/login" <<<"$(via "-H 'Accept: text/html' https:/
   || fail "Syncthing's GUI didn't send a logged-out browser to the login"
 grep -q "^401" <<<"$(via "https://$id.local/syncthing/rest/system/status")" || fail "Syncthing's API answered without a login"
 grep -q "^404" <<<"$(via "https://$id.local/healthz")" || fail "healthz answered through Caddy"
-grep -q "^303" <<<"$(via "-d secret=$code https://$id.local/login")" || fail "the setup code didn't log in"
+grep -q "^303" <<<"$(via "-d secret=$setup_code https://$id.local/login")" || fail "the setup code didn't log in"
 grep -qE "^(200|303)" <<<"$(via "-d password=correct+horse+battery+staple -d again=correct+horse+battery+staple https://$id.local/settings/password")" \
   || fail "couldn't set the admin password"
 grep -q "^200" <<<"$(via "https://$id.local/syncthing/")" || fail "Syncthing's GUI isn't reachable when logged in"
@@ -315,6 +315,29 @@ restored "over the files in Docs" "from the relayed target"
 grep -qx one <<<"$(out 'cat "/srv/squirrel/data/sync/Docs/Trip [1]/day 1/a.txt"')" || fail "the folder isn't back where it was"
 in_unit 'rm -rf /srv/squirrel/data/sync/Docs/Restored\ *'
 echo "ok: a deleted folder comes back from the hub's own target and the relayed one, through the dashboard, as Syncthing's"
+
+step "the overview, and a target's settings"
+# The overview (task 0028), with real data: the unit's health, Syncthing's folder, and its backups.
+ov="$(page /)"
+grep -q "<dt>Up</dt>" <<<"$ov" || { echo "$ov"; fail "the overview doesn't show the unit's health"; }
+grep -q "<td>Docs</td>" <<<"$ov" || { echo "$ov"; fail "the overview doesn't show Syncthing's folder"; }
+grep -q "<td>Docs</td><td>This unit</td>" <<<"$ov" || { echo "$ov"; fail "the overview doesn't show the folder's backups"; }
+[ "$(grep -c '<td>Docs</td><td>' <<<"$ov")" = 2 ] || fail "the overview doesn't show Docs to both targets"
+grep -q "Next run " <<<"$ov" || fail "the overview doesn't show the next backup"
+
+# A target's page (task 0043): Docs taken off the relayed target leaves the overview, and put back.
+tp="$(page "/backups/targets/$relayed_dest")"
+grep -q 'name="set" value="folder-docs-0001" checked' <<<"$tp" || { echo "$tp"; fail "the relayed target's page doesn't list Docs"; }
+grep -q "^303 .*saved=1" <<<"$(via "-d shown=folder-docs-0001 -d upload=50 https://$id.local/backups/targets/$relayed_dest")" || fail "couldn't take Docs off the relayed target"
+grep -q '"skip":\["folder-docs-0001"\],"upload_kib":6104' <<<"$(out 'cat /var/lib/squirrel/manager/config.json' | tr -d ' \n')" \
+  || fail "Docs isn't skipped, or the upload limit isn't set, in the configuration"
+[ "$(page / | grep -c '<td>Docs</td><td>')" = 1 ] || fail "the overview still shows Docs to the relayed target"
+grep -q "^303" <<<"$(via "-d shown=folder-docs-0001 -d set=folder-docs-0001 https://$id.local/backups/targets/$relayed_dest")" || fail "couldn't put Docs back"
+# The relayed target tells the hub about its space through the tunnel (no pool yet here, so nothing measured).
+for _ in $(seq 30); do grep -qE "% used|It hasn't measured its space yet" <<<"$(page "/backups/targets/$relayed_dest")" && break; sleep 1; done
+grep -qE "% used|It hasn't measured its space yet" <<<"$(page "/backups/targets/$relayed_dest")" \
+  || { page "/backups/targets/$relayed_dest" | sed -n '/<h2>Space/,/section/p'; fail "the relayed target doesn't tell the hub its space"; }
+echo "ok: the overview shows the unit's health, Syncthing's folder and its backups; a target takes the sets the owner chooses and tells the hub its space"
 
 step "a drive: encrypted, pooled, holding what was there, and never mistaken for an empty folder when it's missing"
 # A loop device stands in for a USB drive (task 0020); the helper offers loop devices only with this drop-in. The
@@ -541,7 +564,7 @@ in_unit 'test -s /var/lib/squirrel/identity/bundle.json && test -s /var/lib/squi
 if grep -qx active <<<"$(out 'systemctl is-active squirrel-syncthing')"; then fail "Syncthing still runs after the reset"; fi
 # Set up again with the setup code, then reset and erase the drives.
 in_unit 'rm -f /tmp/jar'
-grep -q "^303" <<<"$(via "-d secret=$code https://$id.local/login")" || fail "the setup code didn't log in after the reset"
+grep -q "^303" <<<"$(via "-d secret=$setup_code https://$id.local/login")" || fail "the setup code didn't log in after the reset"
 grep -qE "^(200|303)" <<<"$(via "-d password=correct+horse+battery+staple -d again=correct+horse+battery+staple https://$id.local/settings/password")" \
   || fail "couldn't set the admin password after the reset"
 # shellcheck disable=SC2016 # expands inside the unit

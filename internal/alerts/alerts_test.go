@@ -28,7 +28,7 @@ func TestCurrent(t *testing.T) {
 	}
 	job := &backup.Job{
 		Sets:         []backup.Set{{ID: "docs", Name: "Docs"}, {ID: "pics", Name: "Pictures"}, {ID: "new", Name: "New"}, {ID: "never", Name: "Never"}},
-		Destinations: []backup.JobDest{{ID: "gma", Name: "Grandma's"}},
+		Destinations: []backup.JobDest{{ID: "gma", Name: "Grandma's"}, {ID: "home", Name: "Home", DestSettings: config.DestSettings{Skip: []string{"docs"}}}},
 	}
 	run := func(set string, ago time.Duration, ok bool, refused string) backup.Result {
 		r := backup.Result{Set: set, Destination: "gma", Start: now.Add(-ago), End: now.Add(-ago + time.Minute)}
@@ -42,6 +42,8 @@ func TestCurrent(t *testing.T) {
 		return r
 	}
 	hist := []backup.Result{
+		// Docs failed to Home, and then the owner took it off Home: no alert.
+		{Set: "docs", Destination: "home", Start: now.Add(-3 * 24 * time.Hour), End: now.Add(-3 * 24 * time.Hour), Err: "unreachable"},
 		run("docs", 50*time.Hour, true, ""), run("docs", 2*time.Hour, false, ""), // failed, and overdue
 		run("pics", 3*time.Hour, false, "the set shrank"), run("pics", 26*time.Hour, true, ""), // refused, not overdue yet
 		run("new", time.Hour, false, ""),      // failed; never complete, but only an hour old
@@ -147,5 +149,28 @@ func TestRecoveryKitAlert(t *testing.T) {
 	doc.Backups.Destinations = append(doc.Backups.Destinations, config.Destination{ID: "bro"})
 	if !has() {
 		t.Error("no alert once a target was added after keeping it")
+	}
+}
+
+func TestTargetSpaceAlert(t *testing.T) {
+	doc := config.Default("squirrel-0a1b2c3d")
+	doc.Capabilities.SyncHub = true
+	doc.Backups.Destinations = []config.Destination{{ID: "gma", Name: "Grandma's"}, {ID: "bro", Name: "Brother's"}, {ID: "new", Name: "New"}, {ID: "old", Name: "Old"}}
+	doc.RecoveryKit = config.RecoveryKit{Saved: time.Now(), Destinations: []string{"gma", "bro", "new", "old"}}
+	now := time.Now()
+	space := map[string]target.Watched{
+		"gma": {Status: &target.Status{Space: &usage.Estimate{Size: 100, Free: 5}}},
+		"bro": {Status: &target.Status{Space: &usage.Estimate{Time: now, Size: 100, Free: 50, HasRate: true, Rate: 2 << 30, Full: now.Add(10*24*time.Hour + time.Hour)}}},
+		"new": {NoStats: true},
+		"old": {Status: &target.Status{Space: &usage.Estimate{Size: 100, Free: 50}}},
+	}
+	s := Sources{Config: func() *config.Document { return doc }, TargetSpace: func(id string) (target.Watched, bool) { w, ok := space[id]; return w, ok }}
+	got := map[string]string{}
+	for _, a := range s.Current(context.Background()) {
+		got[a.Key] = a.Title + ": " + a.Message
+	}
+	if len(got) != 2 || !strings.Contains(got["target-space:gma"], "nearly full: Grandma's: 95% of its data volume") ||
+		!strings.Contains(got["target-space:bro"], "full soon: Brother's: at the rate it has grown lately (2.0 GiB a day), it fills in about 10 days") {
+		t.Errorf("%v", got)
 	}
 }

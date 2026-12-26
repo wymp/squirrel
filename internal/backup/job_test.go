@@ -41,9 +41,10 @@ func TestReconcilerJobAndSchedule(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 	doc.Backups = config.Backups{
-		Destinations: []config.Destination{{ID: "home-aaaaaa", Name: "Home", URL: "rest:https://t.example/restic/hub-bbbbbb/", User: "hub-bbbbbb"}},
-		Sets:         []config.PathSet{{ID: "inbox-cccccc", Name: "Inbox", Path: "/srv/squirrel/data/sync/Main/Inbox", Retention: config.Retention{Preset: config.RetentionInbox}}},
-		Folders:      map[string]config.FolderBackup{"skip-0000": {Skip: true}},
+		Destinations: []config.Destination{{ID: "home-aaaaaa", Name: "Home", URL: "rest:https://t.example/restic/hub-bbbbbb/", User: "hub-bbbbbb",
+			DestSettings: config.DestSettings{Skip: []string{"inbox-cccccc"}, UploadKiB: 1221}}},
+		Sets:    []config.PathSet{{ID: "inbox-cccccc", Name: "Inbox", Path: "/srv/squirrel/data/sync/Main/Inbox", Retention: config.Retention{Preset: config.RetentionInbox}}},
+		Folders: map[string]config.FolderBackup{"skip-0000": {Skip: true}},
 	}
 	out, err := r.Reconcile(ctx)
 	if err != nil || !out.Changed || svc.n != 0 {
@@ -53,7 +54,8 @@ func TestReconcilerJobAndSchedule(t *testing.T) {
 	data, _ := os.ReadFile(r.JobFile)
 	json.Unmarshal(data, &job)
 	if len(job.Sets) != 2 || job.Sets[0].ID != "folder-abcd-1234" || job.Sets[0].Marker != FolderMarker || job.Sets[0].Path != "/srv/squirrel/data/sync/Main" ||
-		job.Sets[1].Policy != (restic.Policy{Within: "30d"}) || job.Destinations[0].RepoPassword != "pp" || job.Host != "squirrel-0a1b2c3d" {
+		job.Sets[1].Policy != (restic.Policy{Within: "30d"}) || job.Destinations[0].RepoPassword != "pp" || job.Host != "squirrel-0a1b2c3d" ||
+		job.Destinations[0].Takes("inbox-cccccc") || !job.Destinations[0].Takes(job.Sets[0].ID) || job.destinations()[0].LimitUpload != 1221 {
 		t.Fatalf("job %+v", job)
 	}
 	if fi, _ := os.Stat(r.JobFile); fi.Mode().Perm() != 0o640 {

@@ -1,0 +1,47 @@
+{{define "content"}}{{with .HubTarget}}
+<p><a href="/backups">← Backups</a></p>
+<h1>{{.Name}}</h1>
+<section class="card">
+  <h2>Where</h2>
+  {{if .Self}}<p>This unit's own drive: it's also a backup target. A copy here doesn't survive losing the unit, so
+  keep a target somewhere else too.</p>
+  {{else if .Relay}}<p>Relayed through this hub: {{if .Up}}<span class="ok">connected</span>{{else}}<span class="bad">not connected</span>{{end}}.</p>
+  {{else}}<p><code>{{.URL}}</code></p>{{end}}
+</section>
+<section class="card">
+  <h2>Space</h2>
+  {{with .Space}}
+  <p{{if ge .Percent 90.0}} class="bad"{{end}}>{{.Summary}}.</p>
+  {{else}}{{with .Watched}}
+  <p>{{if .NoStats}}This target doesn't report its space: it isn't squirrel, or runs a version from before it did.{{else if .Err}}Couldn't ask it: {{.Err}}{{else}}It hasn't measured its space yet.{{end}}</p>
+  {{else}}<p>{{if $.HubTarget.Self}}Not measured yet.{{else}}Not known yet: the hub asks its targets every half hour.{{end}}</p>{{end}}{{end}}
+  {{with .Watched}}{{if and .Err $.HubTarget.Space}}<p class="hint">Couldn't ask it {{ago .Checked}}: {{.Err}}. This is what it said before.</p>{{end}}{{end}}
+</section>
+<form method="post" action="/backups/targets/{{.ID}}" class="card">
+  <h2>What goes here</h2>
+  {{if .Sets}}
+  <fieldset class="choices">
+    <legend>Sets backed up to {{.Name}}</legend>
+    {{range .Sets}}<label{{if and .Takes .Latest (not .Latest.OK)}} class="bad"{{end}}><input type="hidden" name="shown" value="{{.ID}}"><input type="checkbox" name="set" value="{{.ID}}"{{if .Takes}} checked{{end}}>
+      <span>{{.Name}} <small>· {{if .LastOK.IsZero}}no complete backup here yet{{else}}last complete {{ago .LastOK}}{{end}}{{with .Latest}}{{if not .OK}} · latest {{if .Refused}}refused{{else if .Err}}failed{{else if .Incomplete}}incomplete{{end}}{{end}}{{end}}</small></span></label>
+    {{end}}
+  </fieldset>
+  <p class="hint">A set you add later goes to every target until you take it off here. Taking a set off stops new
+  backups of it here; what's already here stays, kept by its policy.</p>
+  {{else}}<p>No sets yet: each Syncthing folder is one.</p>{{end}}
+  {{if not .Self}}
+  <label for="upload">Upload limit (Mbit/s)</label>
+  <input id="upload" name="upload" inputmode="decimal" value="{{.UploadMbit}}" placeholder="No limit" autocomplete="off">
+  <p class="hint">Backups to this target use at most this much of your upload while they run, leaving the rest
+  for everything else. Empty is no limit.</p>
+  {{end}}
+  <button type="submit">Save</button>
+</form>
+{{if not .Self}}
+<form method="post" action="/backups/destinations/{{.ID}}/remove" class="card">
+  <h2>Remove</h2>
+  <p>Removing the target stops new backups to it; what's there stays.</p>
+  <button type="submit" class="secondary">Remove {{.Name}}</button>
+</form>
+{{end}}
+{{end}}{{end}}

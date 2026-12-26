@@ -109,6 +109,10 @@ type Server struct {
 	FactoryReset func(ctx context.Context, keySuffix string, erase bool) error
 	// Usage is the data volume's space and time-to-full estimate (task 0024); nil without one.
 	Usage func() *usage.Estimate
+	// SpaceHandler tells a hub backing up here this target's space (target.StatusHandler); TargetSpace is what the
+	// hub's targets last told it (task 0043). Either may be nil.
+	SpaceHandler http.Handler
+	TargetSpace  func(id string) (target.Watched, bool)
 	// Restore browses the hub's backups and gets files back from them (task 0037); nil on units without backups.
 	Restore *restore.Manager
 }
@@ -146,11 +150,17 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /backups/time", s.requireLogin(http.HandlerFunc(s.backupTime)))
 	mux.Handle("POST /backups/destinations", s.requireLogin(http.HandlerFunc(s.addDestination)))
 	mux.Handle("POST /backups/destinations/{id}/remove", s.requireLogin(http.HandlerFunc(s.removeDestination)))
+	if s.SpaceHandler != nil {
+		mux.Handle("GET /restic/{account}/"+target.StatusPath, s.SpaceHandler)
+	}
+	mux.Handle("GET /backups/targets/{id}", s.requireLogin(http.HandlerFunc(s.hubTargetPage)))
+	mux.Handle("POST /backups/targets/{id}", s.requireLogin(http.HandlerFunc(s.saveHubTarget)))
 	mux.Handle("POST /backups/sets", s.requireLogin(http.HandlerFunc(s.addPathSet)))
 	mux.Handle("POST /backups/sets/{id}/remove", s.requireLogin(http.HandlerFunc(s.removePathSet)))
 	mux.Handle("POST /backups/sources", s.requireLogin(http.HandlerFunc(s.addSource)))
 	mux.Handle("GET /backups/sources/{id}", s.requireLogin(http.HandlerFunc(s.sourcePage)))
 	mux.Handle("POST /backups/sources/{id}/revoke", s.requireLogin(http.HandlerFunc(s.revokeSource)))
+	mux.Handle("POST /backups/sources/{id}/password", s.requireLogin(http.HandlerFunc(s.newSourcePassword)))
 	mux.Handle("POST /backups/sources/{id}/retention", s.requireLogin(http.HandlerFunc(s.sourceRetention)))
 	mux.Handle("POST /backups/maintenance", s.requireLogin(http.HandlerFunc(s.maintenanceNow)))
 	mux.Handle("POST /backups/maintenance/time", s.requireLogin(http.HandlerFunc(s.maintenanceTime)))
@@ -201,7 +211,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices", "hubtarget"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":       func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy":      describePolicy,
@@ -437,6 +447,7 @@ type pageData struct {
 	ResetStarted bool
 	Overview     *overviewData
 	Pairing      *devicesData
+	HubTarget    *hubTarget
 	// Storage.
 	Pool       *storage.Status
 	Drives     []storage.Drive

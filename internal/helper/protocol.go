@@ -74,13 +74,16 @@ func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return fmt.Errorf("helper: %s: sending: %w", op, err)
-	}
+	sendErr := json.NewEncoder(conn).Encode(req)
+	// A server that refuses the caller answers and hangs up without reading, so sending can fail with its answer
+	// already waiting: read it either way.
 	var resp Response
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			return fmt.Errorf("helper: %s: %w", op, ctx.Err())
+		case sendErr != nil:
+			return fmt.Errorf("helper: %s: sending: %w", op, sendErr)
 		}
 		return fmt.Errorf("helper: %s: reading the response: %w", op, err)
 	}

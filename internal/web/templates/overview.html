@@ -76,6 +76,13 @@
     {{end}}
     </tbody>
   </table>
+  {{if .Targets}}<table>
+    <thead><tr><th>Target</th><th>Space</th></tr></thead>
+    <tbody>
+    {{range .Targets}}<tr{{with .Space}}{{if ge .Percent 90.0}} class="bad"{{end}}{{end}}><td><a href="/backups/targets/{{.ID}}">{{.Name}}</a></td><td>{{with .Space}}{{.Summary}}{{else}}Not known{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>{{end}}
   {{if not .NextRun.IsZero}}<p>Next run {{date .NextRun}}. <a href="/backups">Backups</a> · <a href="/backups/restore">Get files back</a></p>{{end}}
   {{else}}<p>Nothing is backed up yet: <a href="/backups">add a backup target</a>.</p>{{end}}
 </section>

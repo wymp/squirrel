@@ -20,19 +20,20 @@
 </section>
 <section class="card">
   <h2>Targets</h2>
-  {{if .Target}}<p>This unit: it's also a backup target, so it keeps its own backups on its drive, maintained like any
-  other source's.</p>{{end}}
+  {{if .Target}}<p><a href="/backups/targets/this-unit">This unit</a>: it's also a backup target, so it
+  keeps its own backups on its drive, maintained like any other source's.</p>{{end}}
   {{if .Doc.Backups.Destinations}}
   <table>
     <tbody>
     {{range .Doc.Backups.Destinations}}
-      <tr><td>{{.Name}}</td><td>{{if .Relay}}relayed through this hub:
+      <tr><td><a href="/backups/targets/{{.ID}}">{{.Name}}</a>{{if .Skip}} <small>({{len .Skip}} set{{if ne (len .Skip) 1}}s{{end}} not sent)</small>{{end}}{{if .UploadKiB}} <small>(upload limited)</small>{{end}}</td><td>{{if .Relay}}relayed through this hub:
       {{if index $.RelayUp .Relay}}<span class="ok">connected</span>{{else}}<span class="bad">not connected</span>{{end}}{{else}}<code>{{.URL}}</code>{{end}}</td>
       <td><form method="post" action="/backups/destinations/{{.ID}}/remove" class="inline"><button type="submit" class="secondary small">Remove</button></form></td></tr>
     {{end}}
     </tbody>
   </table>
-  <p class="hint">Removing a target stops new backups to it; what's there stays.</p>
+  <p class="hint">Open a target to choose which sets go to it and limit its upload. Removing a target stops new
+  backups to it; what's there stays.</p>
   {{else if not .Target}}
   <p>No backup target yet: this hub's data isn't backed up.</p>
   {{else}}

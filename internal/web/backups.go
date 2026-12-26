@@ -8,6 +8,7 @@ import (
 
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
 )
 
@@ -127,6 +128,9 @@ func (s *Server) sourcePage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("saved") != "" {
 		d.Notice = "Saved. The next maintenance applies it."
 	}
+	if r.URL.Query().Get("password") != "" {
+		d.Notice = "It has a new password: the old settings stop working. Put the new settings on the computer."
+	}
 	s.render(w, r, "source", http.StatusOK, d)
 }
 
@@ -201,6 +205,31 @@ func (s *Server) revokeSource(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.Log.Info("source revoked", "source", id)
 		http.Redirect(w, r, "/backups", http.StatusSeeOther)
+	}
+}
+
+// newSourcePassword gives a computer's account a new rest-server password (task 0047): for settings that leaked, say
+// with a lost laptop. The old settings stop working at the reconciler's next pass, which the change starts; the
+// repository password stays, so the backups stay readable with the kit.
+func (s *Server) newSourcePassword(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, err := s.Config.Update(s.Config.Get().Revision, func(d *config.Document) error {
+		src := d.Target.Source(id)
+		if src == nil || src.Revoked || src.Kind != config.SourceClient || !d.Capabilities.BackupTarget {
+			return errNoSource
+		}
+		src.PasswordChanged = time.Now().UTC().Truncate(time.Second)
+		return s.Secrets.Set(config.SourceRESTSecret(id), restic.NewPassword())
+	})
+	switch {
+	case err == errNoSource:
+		http.NotFound(w, r)
+	case err != nil:
+		s.Log.Error("a source's new password", "err", err)
+		s.renderBackupsError(w, r, http.StatusInternalServerError, "Couldn't change it. Try again.")
+	default:
+		s.Log.Info("source password changed", "source", id)
+		http.Redirect(w, r, "/backups/sources/"+id+"?password=1", http.StatusSeeOther)
 	}
 }
 

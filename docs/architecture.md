@@ -300,6 +300,12 @@ The backup model (S04–S07, S17, S18, S20):
   versions, and append-only access at the target. The status it reports shows on the page. A set outside the data
   volume can't be restored into (the service writes only there), but it can be downloaded. A target's own dashboard
   doesn't browse its sources' repositories yet; the recovery kit restores them with plain restic.
+- **Per target, from the hub** (task 0043): the owner chooses which sets go to each target (a new set goes to every
+  target until taken off one) and can limit the upload to it (restic's `--limit-upload`). Each target tells the hub
+  its space at `<repository URL>.squirrel-status`, with the hub's own rest-server account, so it works wherever the
+  repository does: Caddy routes that path to the target's manager, and a relayed target's tunnel reaches a front in
+  the manager that answers it and passes the rest to rest-server. The hub shows each target's space and warns before
+  one fills.
 - **Offline copies:**
   - A USB drive plugged into any squirrel unit: `restic copy` from a repository, with the same chunking settings, so
     later copies are incremental.

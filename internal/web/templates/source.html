@@ -33,6 +33,16 @@ and a backup target). Its sets and schedule are on the Backups page.</p></sectio
   <p>Your backups can't be read without it. This unit keeps a copy, but keep the settings file somewhere safe as
   well (a password manager is good): if this unit is ever lost, it's what opens your backups.</p>
 </section>
+{{if eq .Source.Kind "client"}}
+<form method="post" action="/backups/sources/{{.Source.ID}}/password" class="card">
+  <h2>A new password</h2>
+  <p>If the settings got out (a lost laptop, a file shared by mistake), give the account a new password. The old
+  settings stop working within a minute; put the new ones on the computer. The repository password stays the same, so
+  its backups stay readable.</p>
+  {{if not .Source.PasswordChanged.IsZero}}<p class="hint">Last changed {{local .Source.PasswordChanged}}.</p>{{end}}
+  <button type="submit" class="secondary">Give it a new password</button>
+</form>
+{{end}}
 {{end}}
 <section class="card">
   <h2>Backups kept</h2>

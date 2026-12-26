@@ -1,6 +1,6 @@
 # 0047 - Passwords, secrets and the recovery kit
 
-**Status:** In progress (the recovery kit, its reminder and the password reset built; rotating secrets and the unit key left)  
+**Status:** In progress (the recovery kit, its reminder, the password reset and source passwords built; the unit key left)  
 **Phase:** Phase 008 - Operations  
 **Depends on:** [0031 - restic on the hub](<../../../Phase 006/tasks/0031/task.md>), [0018 - Recovery and factory reset](<../../../Phase 003/tasks/0018/task.md>)
 
@@ -29,5 +29,13 @@ A full restore of a repository is possible using only the recovery kit and a com
 - **Admin recovery:** the setup code resets the admin password (task 0018).
 - **Verified:** web tests (the page's contents, credential escaping, a relayed target, keeping it), and alert tests
   (no targets, never kept, kept, a target added after).
-- **Left:** changing internal secrets (rotation), rotating the unit key (a new card, re-keyed drives), and the "done
-  when" (a full restore with only the kit and restic).
+- **Rotation, what's built:** changing the admin password ends every other session. A computer backing up to a
+  target can get a new rest-server password from its page on the target (**Give it a new password**, for settings
+  that leaked): the reconciler rewrites rest-server's accounts at once and the old settings stop working, while the
+  repository password stays, so its backups and the kit still open them. The source records when
+  (`password_changed`).
+- **Not rotated, on purpose:** the tunnel keys (targets pin the hub's host key; revoking and pairing again replaces
+  them), a hub's account on a target (pairing again), and the owner's own tokens (DuckDNS, ntfy, email), which they
+  change at the service and paste in. The Syncthing API key never leaves the unit (Caddy adds it).
+- **Left:** rotating the unit key (a new card, re-keyed drives; question 4 in RESUME), and the "done when" (a full
+  restore with only the kit and restic).

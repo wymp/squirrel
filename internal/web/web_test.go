@@ -509,6 +509,25 @@ func TestBackupSources(t *testing.T) {
 		t.Errorf("bad time: %d", w.Code)
 	}
 
+	// A new password for the account (task 0047): the settings change, the repository password doesn't.
+	if w := tt.do(post("/backups/sources/"+id+"/password", url.Values{}, sess)); w.Code != http.StatusSeeOther || w.Header().Get("Location") != loc+"?password=1" {
+		t.Fatalf("new password: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	newRest := tt.secrets[config.SourceRESTSecret(id)]
+	if len(newRest) < 40 || newRest == rest || tt.secrets[config.SourceRepoSecret(id)] != repo || tt.srv.Config.Get().Target.Source(id).PasswordChanged.IsZero() {
+		t.Errorf("new password: %d chars, changed %v", len(newRest), newRest != rest)
+	}
+	if env := tt.do(req{method: "GET", path: loc + "?download=env", cookie: sess}).Body.String(); !strings.Contains(env, newRest) || strings.Contains(env, rest) || !strings.Contains(env, repo) {
+		t.Error("the settings don't have the new password")
+	}
+	if page := tt.do(req{method: "GET", path: loc + "?password=1", cookie: sess}).Body.String(); !strings.Contains(page, "It has a new password") || !strings.Contains(page, "Last changed") {
+		t.Error("the page doesn't say the password changed")
+	}
+	if w := tt.do(post("/backups/sources/"+config.SelfSourceID+"/password", url.Values{}, sess)); w.Code != http.StatusNotFound {
+		t.Errorf("this unit's own account: %d", w.Code)
+	}
+	rest = newRest
+
 	if w := tt.do(post("/backups/sources/"+id+"/revoke", url.Values{}, sess)); w.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", w.Code)
 	}

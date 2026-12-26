@@ -51,13 +51,15 @@ type JobDest struct {
 	User         string `json:"user"`
 	RESTPassword string `json:"rest_password"`
 	RepoPassword string `json:"repo_password"`
+	config.DestSettings
 }
 
 // Destinations returns the job's destinations for the runner.
 func (j Job) destinations() []Destination {
 	out := make([]Destination, len(j.Destinations))
 	for i, d := range j.Destinations {
-		out[i] = Destination{ID: d.ID, Name: d.Name, Repo: restic.Repo{Location: d.URL, Password: d.RepoPassword, RESTUser: d.User, RESTPassword: d.RESTPassword}}
+		out[i] = Destination{ID: d.ID, Name: d.Name, Repo: restic.Repo{Location: d.URL, Password: d.RepoPassword, RESTUser: d.User, RESTPassword: d.RESTPassword},
+			Skip: d.Skip, LimitUpload: d.UploadKiB}
 	}
 	return out
 }
@@ -188,13 +190,14 @@ func (r *Reconciler) Job(ctx context.Context) (*Job, error) {
 		repo, _ := r.Secrets.Get(config.SourceRepoSecret(config.SelfSourceID))
 		if rest != "" && repo != "" {
 			job.Destinations = append(job.Destinations, JobDest{ID: config.SelfSourceID, Name: "This unit",
-				URL: "rest:" + SelfURL, User: config.SelfSourceID, RESTPassword: rest, RepoPassword: repo})
+				URL: "rest:" + SelfURL, User: config.SelfSourceID, RESTPassword: rest, RepoPassword: repo,
+				DestSettings: config.DestSettings{Skip: b.Self.Skip}})
 		}
 	}
 	for _, d := range b.Destinations {
 		rest, _ := r.Secrets.Get(config.DestRESTSecret(d.ID))
 		repo, _ := r.Secrets.Get(config.DestRepoSecret(d.ID))
-		job.Destinations = append(job.Destinations, JobDest{ID: d.ID, Name: d.Name, URL: d.URL, User: d.User, RESTPassword: rest, RepoPassword: repo})
+		job.Destinations = append(job.Destinations, JobDest{ID: d.ID, Name: d.Name, URL: d.URL, User: d.User, RESTPassword: rest, RepoPassword: repo, DestSettings: d.DestSettings})
 	}
 	r.mu.Lock()
 	for id := range r.overrides {
