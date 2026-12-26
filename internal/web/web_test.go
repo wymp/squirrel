@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -317,4 +318,72 @@ func mustHash(t *testing.T, pw string) string {
 		t.Fatal(err)
 	}
 	return h
+}
+
+func TestPublicAddress(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	const token = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
+	save := func(v url.Values) *httptest.ResponseRecorder {
+		v.Set("revision", strconv.FormatInt(tt.srv.Config.Get().Revision, 10))
+		return tt.do(post("/settings/public", v, sess))
+	}
+
+	if w := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Certificate Transparency") {
+		t.Fatalf("page: %d", w.Code)
+	}
+	for _, tc := range []struct {
+		form url.Values
+		want string
+	}{
+		{url.Values{"duckdns": {"home"}}, "enter your DuckDNS token"},
+		{url.Values{"duckdns": {"home"}, "token": {"nope"}}, "isn&#39;t a DuckDNS token"},
+		{url.Values{"token": {token}}, "Enter your DuckDNS name"},
+		{url.Values{"duckdns": {"home"}, "token": {token}, "name": {"other.duckdns.org"}}, "different DuckDNS name"},
+		{url.Values{"duckdns": {"home"}, "token": {token}, "name": {"files.example.com\n}"}}, "isn&#39;t a domain name"},
+	} {
+		w := save(tc.form)
+		if w.Code != http.StatusBadRequest || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(tc.want)) {
+			t.Errorf("%v: %d, want %q", tc.form, w.Code, tc.want)
+		}
+	}
+	if _, ok := tt.secrets[config.DuckDNSTokenSecret]; ok || tt.srv.Config.Get().Public.Name != "" {
+		t.Fatal("an invalid form changed something")
+	}
+
+	// A DuckDNS name, typed loosely.
+	w := save(url.Values{"duckdns": {" Home.DuckDNS.org "}, "token": {strings.ToUpper(token)}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	if p := tt.srv.Config.Get().Public; p != (config.Public{Name: "home.duckdns.org", DuckDNS: "home"}) || tt.secrets[config.DuckDNSTokenSecret] != token {
+		t.Fatalf("saved %+v %q", p, tt.secrets[config.DuckDNSTokenSecret])
+	}
+	// An own domain later, keeping the saved token.
+	if w := save(url.Values{"duckdns": {"home"}, "name": {"Files.Example.com."}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("own domain: %d", w.Code)
+	}
+	if p := tt.srv.Config.Get().Public; p.Name != "files.example.com" || tt.secrets[config.DuckDNSTokenSecret] != token {
+		t.Fatalf("own domain saved %+v", p)
+	}
+	if w := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}); !strings.Contains(w.Body.String(), `value="files.example.com"`) ||
+		strings.Contains(w.Body.String(), token) {
+		t.Error("the page doesn't show the domain, or shows the token")
+	}
+	// A stale form.
+	if w := tt.do(post("/settings/public", url.Values{"revision": {"0"}, "duckdns": {"home"}}, sess)); w.Code != http.StatusConflict {
+		t.Errorf("stale: %d", w.Code)
+	}
+	// Turning it off forgets the token.
+	if w := save(url.Values{"action": {"remove"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("remove: %d", w.Code)
+	}
+	if _, ok := tt.secrets[config.DuckDNSTokenSecret]; ok || tt.srv.Config.Get().Public != (config.Public{}) {
+		t.Error("remove left something")
+	}
+	// Cross-site posts are refused like every other.
+	if w := tt.do(req{method: "POST", path: "/settings/public", cookie: sess, site: "cross-site", form: url.Values{"action": {"remove"}}}); w.Code != http.StatusForbidden {
+		t.Errorf("cross-site: %d", w.Code)
+	}
 }

@@ -1,0 +1,33 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+<section class="card narrow">
+  <h1>Public address</h1>
+  <p class="hint">Reach this unit from anywhere, with a trusted certificate. Without one, it's reachable on your home
+  network only, at <code>{{.Unit}}.local</code>.</p>
+  {{with .Caddy}}<p class="state{{if .Err}} bad{{end}}">Now: {{if .Err}}problem: {{.Err}}{{else}}{{.Message}}{{end}}</p>{{end}}
+  <form method="post" action="/settings/public">
+    <input type="hidden" name="revision" value="{{.Doc.Revision}}">
+    <label for="duckdns">DuckDNS name</label>
+    <div class="suffixed"><input id="duckdns" name="duckdns" value="{{.Public.DuckDNS}}" autocomplete="off" autocapitalize="none" spellcheck="false" required><span>.duckdns.org</span></div>
+    <p class="hint">Free at <a href="https://www.duckdns.org/" rel="noreferrer">duckdns.org</a>. It follows your home's
+    internet address, and proves to Let's Encrypt that the name is yours.</p>
+    <label for="token">DuckDNS token</label>
+    <input id="token" name="token" type="password" autocomplete="off" {{if .HasToken}}placeholder="Saved; leave empty to keep it"{{else}}required{{end}}>
+    <label for="name">Your own domain <span class="optional">(optional)</span></label>
+    <input id="name" name="name" value="{{if .Public.Custom}}{{.Public.Name}}{{end}}" placeholder="files.example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <p class="hint">At your domain's DNS provider, point two CNAME records at your DuckDNS name: the domain itself
+    (<code>files.example.com</code>) and <code>_acme-challenge.files.example.com</code>.</p>
+    <button type="submit">Save</button>
+    {{if .Doc.Public.Name}}<button type="submit" name="action" value="remove" class="secondary" formnovalidate>Turn off</button>{{end}}
+  </form>
+</section>
+<section class="card narrow">
+  <h2>Before you turn it on</h2>
+  <ul>
+    <li>On your router, forward a port to this unit's port 443. Any outside port works (443, 8443, …); you'll add it to
+    the address, like <code>https://files.example.com:8443</code>.</li>
+    <li>Certificates are public record: once the unit has one, its name is listed in Certificate Transparency logs,
+    where anyone can look it up. Only the name is published. Choose one you don't mind being known.</li>
+  </ul>
+</section>
+{{end}}

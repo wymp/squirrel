@@ -2,10 +2,14 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wymp/squirrel/internal/auth"
+	"github.com/wymp/squirrel/internal/config"
 )
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -158,4 +162,101 @@ func writeJSON(w http.ResponseWriter, v any) {
 func itoa(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+// publicPage shows the public address (S09, task 0026): a DuckDNS name, optionally the owner's own domain, and the
+// state of Caddy's reconciler.
+func (s *Server) publicPage(w http.ResponseWriter, r *http.Request) {
+	notice := ""
+	if r.URL.Query().Get("saved") == "on" {
+		notice = "Saved. Getting the certificate takes a minute or two; the state below updates when it's done."
+	} else if r.URL.Query().Get("saved") == "off" {
+		notice = "Turned off: the unit is reachable on your home network only."
+	}
+	s.renderPublic(w, r, http.StatusOK, "", notice, nil)
+}
+
+func (s *Server) renderPublic(w http.ResponseWriter, r *http.Request, status int, errMsg, notice string, form *config.Public) {
+	doc := s.Config.Get()
+	token, _ := s.Secrets.Get(config.DuckDNSTokenSecret)
+	d := pageData{
+		Title: "Public address", Nav: "settings", Doc: doc, Public: doc.Public, HasToken: token != "",
+		Error: errMsg, Notice: notice,
+	}
+	if form != nil {
+		d.Public = *form
+	}
+	if results, _ := s.Results(); results != nil {
+		if res, ok := results["caddy"]; ok {
+			d.Caddy = &res
+		}
+	}
+	s.render(w, r, "public", status, d)
+}
+
+// savePublic sets or removes the public address. The token is stored first, inside the configuration update, so the
+// reconcilers that the update triggers see both.
+func (s *Server) savePublic(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	rev, err := strconv.ParseInt(r.PostFormValue("revision"), 10, 64)
+	if err != nil {
+		s.renderPublic(w, r, http.StatusBadRequest, "The form was incomplete. Try again.", "", nil)
+		return
+	}
+	clean := func(v string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(v)), ".") }
+	var form config.Public
+	saved := "off"
+	if r.PostFormValue("action") == "remove" {
+		_, err = s.Config.Update(rev, func(d *config.Document) error {
+			d.Public = config.Public{}
+			return s.Secrets.Set(config.DuckDNSTokenSecret, "")
+		})
+	} else {
+		duck := strings.TrimSuffix(clean(r.PostFormValue("duckdns")), ".duckdns.org")
+		form = config.Public{Name: clean(r.PostFormValue("name")), DuckDNS: duck}
+		token := clean(r.PostFormValue("token"))
+		existing, _ := s.Secrets.Get(config.DuckDNSTokenSecret)
+		if form.Name == "" && duck != "" {
+			form.Name = form.DuckDNSName()
+		}
+		switch {
+		case duck == "":
+			err = errors.New("enter your DuckDNS name")
+		case token == "" && existing == "":
+			err = errors.New("enter your DuckDNS token: it's at the top of duckdns.org once you've logged in")
+		case token != "" && !config.ValidDuckDNSToken(token):
+			err = errors.New("that isn't a DuckDNS token: it's 36 characters, like 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b")
+		default:
+			err = form.Check()
+		}
+		if err != nil {
+			s.renderPublic(w, r, http.StatusBadRequest, capitalize(err.Error())+".", "", &form)
+			return
+		}
+		_, err = s.Config.Update(rev, func(d *config.Document) error {
+			d.Public = form
+			if token != "" {
+				return s.Secrets.Set(config.DuckDNSTokenSecret, token)
+			}
+			return nil
+		})
+		saved = "on"
+	}
+	switch {
+	case errors.Is(err, config.ErrStale):
+		s.renderPublic(w, r, http.StatusConflict, "The settings changed in another window. Here they are now; try again.", "", nil)
+	case err != nil:
+		s.Log.Error("saving the public address", "err", err)
+		s.renderPublic(w, r, http.StatusInternalServerError, "Couldn't save. Try again.", "", &form)
+	default:
+		s.Log.Info("public address changed", "name", form.Name)
+		http.Redirect(w, r, "/settings/public?saved="+saved, http.StatusSeeOther)
+	}
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

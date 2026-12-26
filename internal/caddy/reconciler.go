@@ -16,7 +16,7 @@ import (
 
 // DuckDNSTokenSecret and SyncthingKeySecret name the secrets the Caddyfile uses.
 const (
-	DuckDNSTokenSecret = "public.duckdns_token"
+	DuckDNSTokenSecret = config.DuckDNSTokenSecret
 	SyncthingKeySecret = "syncthing.api_key"
 )
 

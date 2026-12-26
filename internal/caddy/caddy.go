@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"regexp"
 	"text/template"
+
+	"github.com/wymp/squirrel/internal/config"
 )
 
 // Paths and addresses on a unit.
@@ -90,7 +92,7 @@ func (s Site) validate() error {
 }
 
 // Custom reports whether the public name is the owner's own domain (delegated to DuckDNS by CNAME).
-func (s Site) Custom() bool { return s.PublicName != "" && s.PublicName != s.DuckDNS+".duckdns.org" }
+func (s Site) Custom() bool { return config.Public{Name: s.PublicName, DuckDNS: s.DuckDNS}.Custom() }
 
 var caddyfile = template.Must(template.New("Caddyfile").Parse(`# Written by squirrel-manager from the unit's configuration. Don't edit: it's rewritten.
 {

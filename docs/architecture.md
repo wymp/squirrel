@@ -132,7 +132,7 @@ failed. With no screen, this is the only way the owner can find out.
   file sits in `/var/lib/squirrel/caddy-config/`, the manager's directory but setgid `squirrel-caddy`, so Caddy (its
   own user, allowed only to bind ports 80 and 443) can read it and nothing else of the manager's. It holds the two
   secrets Caddy needs: the DuckDNS token and Syncthing's API key. Until the owner enters the DuckDNS token, only the
-  LAN name is served.
+  LAN name is served. The owner sets the public address in the dashboard (Settings → Public address).
 - **Public HTTPS on a hub** (S09):
   - **Caddy** obtains Let's Encrypt certificates with the **DNS-01** challenge. Because DNS-01 doesn't need Let's
     Encrypt to reach the unit, the owner can forward **any** external port to the unit's 443.

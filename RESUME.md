@@ -18,8 +18,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
    memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
-3. **Public HTTPS (0026), the rest:** a dashboard form for the public name and DuckDNS token, renewal alerts (with
-   0014), the CT-log note in the owner docs, and downloading the unit's own CA for the `.local` name.
+3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
+   name.
 4. **No hardware needed, in rough order:** restic and the backup runner (0031, 0035), the backup-target capability
    with rest-server (0039), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
    0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper

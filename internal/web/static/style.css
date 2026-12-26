@@ -41,3 +41,13 @@ th { color: var(--muted); font-weight: 500; }
 tr.bad td { color: var(--bad); }
 iframe.syncthing { flex: 1; width: 100%; min-height: calc(100vh - 7rem); border: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+nav.sub { max-width: 26rem; margin: 0 auto 1rem; gap: 1.25rem; }
+.suffixed { display: flex; align-items: center; gap: .4rem; }
+.suffixed span { color: var(--muted); white-space: nowrap; }
+.optional { color: var(--muted); font-weight: 400; }
+.state { padding: .5rem .75rem; border-left: 3px solid var(--good); background: var(--bg); }
+.state.bad { border-color: var(--bad); color: var(--bad); }
+button.secondary { background: none; color: var(--bad); border: 1px solid var(--line); margin-left: .5rem; }
+code { font-size: .9em; overflow-wrap: anywhere; }
+ul { padding-left: 1.2rem; margin: 0; }
+li + li { margin-top: .5rem; }

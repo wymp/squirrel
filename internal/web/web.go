@@ -79,6 +79,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /{$}", s.requireLogin(http.HandlerFunc(s.overview)))
 	mux.Handle("GET /syncthing", s.requireLogin(http.HandlerFunc(s.syncthingPage)))
+	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
+	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
 	mux.Handle("POST /settings/password", s.requireLogin(http.HandlerFunc(s.changePassword)))
 	return s.secure(mux), nil
@@ -86,7 +88,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since": func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 		}).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
@@ -261,6 +263,10 @@ type pageData struct {
 	Passes    int
 	Doc       *config.Document
 	MinLength int
+	// The public-address page.
+	Public   config.Public
+	HasToken bool
+	Caddy    *reconcile.Result
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, status int, d pageData) {
