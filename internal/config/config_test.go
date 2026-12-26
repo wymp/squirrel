@@ -244,3 +244,30 @@ func TestSourceSecretNamesAreStorable(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupsValidation(t *testing.T) {
+	dest := Destination{ID: "home-target-aaaaaa", Name: "Home", URL: "rest:https://t.example:8443/restic/hub-bbbbbb/", User: "hub-bbbbbb"}
+	for _, tc := range []struct {
+		b  Backups
+		ok bool
+	}{
+		{Backups{}, true},
+		{Backups{Time: "03:15", Destinations: []Destination{dest}}, true},
+		{Backups{Time: "3am"}, false},
+		{Backups{Destinations: []Destination{dest, dest}}, false},
+		{Backups{Destinations: []Destination{{ID: "x-aaaaaa", Name: "x", URL: "rest:http://t.example/restic/u/", User: "hub-bbbbbb"}}}, false},
+		{Backups{Destinations: []Destination{{ID: "x-aaaaaa", Name: "x", URL: "rest:http://127.0.0.1:8085/hub-bbbbbb/", User: "hub-bbbbbb"}}}, true},
+		{Backups{Destinations: []Destination{{ID: "x-aaaaaa", Name: "x", URL: "rest:https://u:p@t.example/restic/u/", User: "hub-bbbbbb"}}}, false},
+		{Backups{Sets: []PathSet{{ID: "inbox-cccccc", Name: "Inbox", Path: "/srv/squirrel/data/sync/Photos/Inbox", Retention: Retention{Preset: RetentionInbox}}}}, true},
+		{Backups{Sets: []PathSet{{ID: "inbox-cccccc", Name: "Inbox", Path: "relative"}}}, false},
+		{Backups{Sets: []PathSet{{ID: "inbox-cccccc", Name: "Inbox", Path: "/a/../etc"}}}, false},
+		{Backups{Sets: []PathSet{{ID: "inbox-cccccc", Name: "Inbox", Path: "/a", Retention: Retention{Preset: RetentionCustom}}}}, false},
+		{Backups{Folders: map[string]FolderBackup{"abcd-1234": {Retention: Retention{Preset: "forever"}}}}, false},
+	} {
+		d := Default("squirrel-0a1b2c3d")
+		d.Backups = tc.b
+		if err := d.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc.b, err)
+		}
+	}
+}

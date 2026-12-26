@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/auth"
+	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/target"
@@ -62,6 +63,9 @@ type Server struct {
 	pages map[string]*template.Template
 	// TargetStatus reports each backup source's state (the target reconciler); nil on units without one.
 	TargetStatus func() map[string]target.SourceStatus
+	// Backups is the hub's backup reconciler, and History its run history; nil on units without them.
+	Backups BackupControl
+	History func(n int) ([]backup.Result, error)
 }
 
 // Handler returns the dashboard's routes.
@@ -83,6 +87,13 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("GET /{$}", s.requireLogin(http.HandlerFunc(s.overview)))
 	mux.Handle("GET /syncthing", s.requireLogin(http.HandlerFunc(s.syncthingPage)))
 	mux.Handle("GET /backups", s.requireLogin(http.HandlerFunc(s.backupsPage)))
+	mux.Handle("POST /backups/now", s.requireLogin(http.HandlerFunc(s.backupNow)))
+	mux.Handle("POST /backups/override", s.requireLogin(http.HandlerFunc(s.backupOverride)))
+	mux.Handle("POST /backups/time", s.requireLogin(http.HandlerFunc(s.backupTime)))
+	mux.Handle("POST /backups/destinations", s.requireLogin(http.HandlerFunc(s.addDestination)))
+	mux.Handle("POST /backups/destinations/{id}/remove", s.requireLogin(http.HandlerFunc(s.removeDestination)))
+	mux.Handle("POST /backups/sets", s.requireLogin(http.HandlerFunc(s.addPathSet)))
+	mux.Handle("POST /backups/sets/{id}/remove", s.requireLogin(http.HandlerFunc(s.removePathSet)))
 	mux.Handle("POST /backups/sources", s.requireLogin(http.HandlerFunc(s.addSource)))
 	mux.Handle("GET /backups/sources/{id}", s.requireLogin(http.HandlerFunc(s.sourcePage)))
 	mux.Handle("POST /backups/sources/{id}/revoke", s.requireLogin(http.HandlerFunc(s.revokeSource)))
@@ -97,7 +108,10 @@ func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
 	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
-			"since": func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
+			"since":  func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
+			"policy": describePolicy,
+			"size":   humanSize,
+			"local":  func(t time.Time) string { return t.Local().Format("Jan 2 15:04") },
 		}).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return fmt.Errorf("web: %s: %w", page, err)
@@ -279,6 +293,11 @@ type pageData struct {
 	Sources []sourceRow
 	Source  *config.Source
 	Conn    *connection
+	// A hub's backups.
+	Job          *backup.Job
+	JobErr       string
+	History      []historyRow
+	BackupsState *reconcile.Result
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, status int, d pageData) {

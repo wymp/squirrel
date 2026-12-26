@@ -80,3 +80,17 @@ func (c *Client) DeviceID(ctx context.Context) (string, error) {
 	}
 	return st.MyID, nil
 }
+
+// Folder is a configured folder.
+type Folder struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
+// Folders lists the configured folders.
+func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
+	var f []Folder
+	err := c.Get(ctx, "/rest/config/folders", &f)
+	return f, err
+}

@@ -25,6 +25,11 @@ func (s Services) SetEnabled(ctx context.Context, unit string, enabled bool) err
 	return s.Client.Call(ctx, op, ServiceArgs{Unit: unit}, nil)
 }
 
+// Start starts a service without waiting for it to finish starting.
+func (s Services) Start(ctx context.Context, unit string) error {
+	return s.Client.Call(ctx, "service.start", ServiceArgs{Unit: unit}, nil)
+}
+
 // Reload asks a service to reload its configuration.
 func (s Services) Reload(ctx context.Context, unit string) error {
 	return s.Client.Call(ctx, "service.reload", ServiceArgs{Unit: unit}, nil)

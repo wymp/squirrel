@@ -184,7 +184,8 @@ type gui struct {
 }
 
 type folderDefaults struct {
-	Path string `json:"path"`
+	Path        string `json:"path"`
+	IgnorePerms bool   `json:"ignorePerms"`
 }
 
 // settle patches only the fields that differ from what squirrel wants, so a settled Syncthing sees no writes.
@@ -241,6 +242,15 @@ func (r *Reconciler) settle(ctx context.Context, c *Client) ([]string, error) {
 			return changes, err
 		}
 		changes = append(changes, "new folders default to "+r.SyncDir)
+	}
+	// New folders ignore other devices' permission bits, so files on the hub get Syncthing's own mode (0640 with its
+	// umask) and stay readable by its group, which the backup service is in (task 0035). A phone's 0600 file would
+	// otherwise be skipped by backups.
+	if !d.IgnorePerms {
+		if err := c.Patch(ctx, "/rest/config/defaults/folder", map[string]any{"ignorePerms": true}); err != nil {
+			return changes, err
+		}
+		changes = append(changes, "new folders keep files readable for backups")
 	}
 	return changes, nil
 }

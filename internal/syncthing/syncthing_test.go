@@ -254,7 +254,7 @@ func TestReconciler(t *testing.T) {
 		t.Errorf("service calls %v", svc.calls)
 	}
 	if api.options["urAccepted"] != float64(-1) || api.options["autoUpgradeIntervalH"] != float64(0) ||
-		api.defaults["path"] != "/srv/squirrel/data/sync" || api.options["globalAnnounceEnabled"] != true {
+		api.defaults["path"] != "/srv/squirrel/data/sync" || api.defaults["ignorePerms"] != true || api.options["globalAnnounceEnabled"] != true {
 		t.Errorf("not settled: options=%v defaults=%v", api.options, api.defaults)
 	}
 

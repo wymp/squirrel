@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/auth"
+	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
 )
 
@@ -462,5 +464,84 @@ func TestBackupSources(t *testing.T) {
 	}
 	if w := tt.do(req{method: "GET", path: loc + "?download=env", cookie: sess}); strings.Contains(w.Body.String(), rest) {
 		t.Error("a revoked source's settings are still offered")
+	}
+}
+
+type fakeBackups struct {
+	starts    int
+	overrides []string
+	job       *backup.Job
+}
+
+func (f *fakeBackups) Job(context.Context) (*backup.Job, error) { return f.job, nil }
+func (f *fakeBackups) Start(context.Context) error              { f.starts++; return nil }
+func (f *fakeBackups) Override(id string)                       { f.overrides = append(f.overrides, id) }
+
+func TestHubBackups(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error { d.Capabilities.SyncHub = true; return nil })
+	fb := &fakeBackups{job: &backup.Job{Sets: []backup.Set{
+		{ID: "folder-abcd", Name: "Main", Path: "/srv/squirrel/data/sync/Main", Marker: ".stfolder", Policy: restic.DefaultPolicy},
+		{ID: "inbox-cccccc", Name: "Inbox", Path: "/srv/squirrel/data/sync/Main/Inbox", Policy: restic.Policy{Within: "30d"}},
+	}}}
+	tt.srv.Backups = fb
+	tt.srv.History = func(int) ([]backup.Result, error) {
+		return []backup.Result{
+			{Set: "folder-abcd", Destination: "home", Start: time.Now(), Snapshot: "s1", Files: 12, Added: 2048},
+			{Set: "inbox-cccccc", Destination: "home", Start: time.Now(), Refused: "backup: the set shrank suddenly since its last snapshot: 3 files, down from 400"},
+		}, nil
+	}
+	body := tt.do(req{method: "GET", path: "/backups", cookie: sess}).Body.String()
+	for _, want := range []string{"No backup target yet", "14 daily, 8 weekly, 24 monthly, yearly forever", "everything from the last 30 days",
+		"12 files, 2.0 KiB new", "back up anyway", `href="/backups"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+
+	settings := "# restic settings\nRESTIC_REPOSITORY=rest:https://grandma.example:8443/restic/hub-bbbbbb/\nRESTIC_REST_USERNAME=hub-bbbbbb\nRESTIC_REST_PASSWORD=restpw\nRESTIC_PASSWORD=repopw\n"
+	for _, bad := range []url.Values{
+		{"name": {"Grandma's"}, "settings": {"RESTIC_REPOSITORY=rest:https://x.example/restic/u/"}},
+		{"name": {""}, "settings": {settings}},
+		{"name": {"LAN"}, "settings": {strings.Replace(settings, "grandma.example:8443", unitID+".local", 1)}},
+		{"name": {"Plain"}, "settings": {strings.Replace(settings, "https://", "http://", 1)}},
+	} {
+		if w := tt.do(post("/backups/destinations", bad, sess)); w.Code != http.StatusBadRequest {
+			t.Errorf("%v: %d", bad["name"], w.Code)
+		}
+	}
+	if w := tt.do(post("/backups/destinations", url.Values{"name": {"Grandma's"}, "settings": {settings}}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("add target: %d %s", w.Code, w.Body.String())
+	}
+	dests := tt.srv.Config.Get().Backups.Destinations
+	if len(dests) != 1 || dests[0].User != "hub-bbbbbb" || tt.secrets[config.DestRepoSecret(dests[0].ID)] != "repopw" || tt.secrets[config.DestRESTSecret(dests[0].ID)] != "restpw" {
+		t.Fatalf("destination %+v", dests)
+	}
+	if w := tt.do(post("/backups/now", url.Values{}, sess)); w.Code != http.StatusSeeOther || fb.starts != 1 {
+		t.Errorf("back up now: %d %d", w.Code, fb.starts)
+	}
+	if w := tt.do(post("/backups/override", url.Values{"set": {"inbox-cccccc"}}, sess)); w.Code != http.StatusSeeOther || fb.starts != 2 || len(fb.overrides) != 1 {
+		t.Errorf("override: %d %d %v", w.Code, fb.starts, fb.overrides)
+	}
+	if w := tt.do(post("/backups/time", url.Values{"time": {"04:15"}}, sess)); w.Code != http.StatusSeeOther || tt.srv.Config.Get().Backups.Time != "04:15" {
+		t.Errorf("time: %d", w.Code)
+	}
+	if w := tt.do(post("/backups/time", url.Values{"time": {"4pm"}}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("bad time: %d", w.Code)
+	}
+	if w := tt.do(post("/backups/sets", url.Values{"name": {"Camera inbox"}, "path": {"/srv/squirrel/data/sync/Main/Camera/"}, "retention": {"inbox"}}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("add set: %d", w.Code)
+	}
+	sets := tt.srv.Config.Get().Backups.Sets
+	if len(sets) != 1 || sets[0].Path != "/srv/squirrel/data/sync/Main/Camera" || sets[0].Retention.Preset != config.RetentionInbox {
+		t.Fatalf("sets %+v", sets)
+	}
+	if w := tt.do(post("/backups/sets/"+sets[0].ID+"/remove", url.Values{}, sess)); w.Code != http.StatusSeeOther || len(tt.srv.Config.Get().Backups.Sets) != 0 {
+		t.Errorf("remove set: %d", w.Code)
+	}
+	if w := tt.do(post("/backups/destinations/"+dests[0].ID+"/remove", url.Values{}, sess)); w.Code != http.StatusSeeOther || len(tt.srv.Config.Get().Backups.Destinations) != 0 {
+		t.Errorf("remove target: %d", w.Code)
 	}
 }

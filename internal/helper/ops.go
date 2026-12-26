@@ -80,6 +80,11 @@ func Ops(env *Env) []Op {
 			_, err := env.Run.Run(ctx, Systemctl, "restart", "--", a.Unit)
 			return nil, err
 		}),
+		// Start without waiting (a long oneshot, like a backup run); starting a running service does nothing.
+		Define("service.start", true, func(ctx context.Context, a *ServiceArgs) (any, error) {
+			_, err := env.Run.Run(ctx, Systemctl, "start", "--no-block", "--", a.Unit)
+			return nil, err
+		}),
 		// Reload (for example rest-server rereading its accounts); "reload-or-restart" would hide a unit that can't.
 		Define("service.reload", true, func(ctx context.Context, a *ServiceArgs) (any, error) {
 			_, err := env.Run.Run(ctx, Systemctl, "reload", "--", a.Unit)

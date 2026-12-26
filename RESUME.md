@@ -20,8 +20,9 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
 3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
    name.
-4. **No hardware needed, in rough order:** the backup runner (0035, with sets 0032, retention 0033 and guards 0034),
-   target maintenance (0042: retention and checks on the drive, repository sizes), pairing a hub with a target (0040), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
+4. **No hardware needed, in rough order:** target maintenance (0042: retention and checks on the drive, repository
+   sizes, client retention), pairing a hub with a target (0040: replaces pasting settings, pins a `.local` target's
+   CA, sends set policies), notifications (0045, which the backup guards need), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
    0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper
    operation (0012).
 

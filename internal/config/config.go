@@ -35,6 +35,7 @@ type Document struct {
 	Network      Network      `json:"network"`
 	Public       Public       `json:"public"`
 	Target       Target       `json:"target"`
+	Backups      Backups      `json:"backups"`
 	Updates      Updates      `json:"updates"`
 }
 
@@ -214,6 +215,129 @@ func (t Target) check() error {
 	return nil
 }
 
+// Backups is a hub's own backups (S04-S07): where they go, which sets there are beyond one per Syncthing folder, and
+// when they run.
+type Backups struct {
+	// Time is when the daily run starts, HH:MM in the unit's time zone; empty means 02:30.
+	Time string `json:"time,omitempty"`
+	// Destinations are the repositories the hub backs up to, one per target. Their secrets: DestRESTSecret and
+	// DestRepoSecret.
+	Destinations []Destination `json:"destinations,omitempty"`
+	// Sets are path sets inside folders, with their own retention (S05).
+	Sets []PathSet `json:"sets,omitempty"`
+	// Folders holds settings for the folder sets, by Syncthing folder ID; a folder without an entry uses the default
+	// retention.
+	Folders map[string]FolderBackup `json:"folders,omitempty"`
+}
+
+// Destination is a repository on a backup target.
+type Destination struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// URL is the repository, rest:https://host[:port]/restic/<account>/ (plain http only to this unit itself).
+	URL     string    `json:"url"`
+	User    string    `json:"user"`
+	Created time.Time `json:"created"`
+}
+
+// DestRESTSecret and DestRepoSecret name a destination's secrets.
+func DestRESTSecret(id string) string { return "backups." + id + ".rest_password" }
+func DestRepoSecret(id string) string { return "backups." + id + ".repo_password" }
+
+// PathSet is a backup set inside a folder.
+type PathSet struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"` // absolute
+	Retention Retention `json:"retention"`
+}
+
+// FolderBackup is a folder set's settings.
+type FolderBackup struct {
+	Retention Retention `json:"retention"`
+	// Skip leaves the folder out of backups (its path sets still run).
+	Skip bool `json:"skip,omitempty"`
+}
+
+// Retention is a set's policy (S06): a preset or custom time windows, never "the last N".
+type Retention struct {
+	// Preset is RetentionDefault (14 daily, 8 weekly, 24 monthly, yearly forever), RetentionInbox (everything
+	// within 30 days) or RetentionCustom.
+	Preset                 string `json:"preset,omitempty"`
+	Daily, Weekly, Monthly int    `json:",omitempty"`
+	// Yearly < 0 keeps one a year forever.
+	Yearly     int `json:",omitempty"`
+	WithinDays int `json:",omitempty"`
+}
+
+// Retention presets.
+const (
+	RetentionDefault = "default"
+	RetentionInbox   = "inbox"
+	RetentionCustom  = "custom"
+)
+
+// DefaultBackupTime is when the daily run starts if the owner hasn't chosen.
+const DefaultBackupTime = "02:30"
+
+func (b Backups) check() error {
+	if b.Time != "" && !hhmm.MatchString(b.Time) {
+		return fmt.Errorf("time %q: want HH:MM", b.Time)
+	}
+	ids := map[string]bool{}
+	for _, d := range b.Destinations {
+		switch {
+		case !sourceID.MatchString(d.ID) || ids[d.ID]:
+			return fmt.Errorf("destination ID %q", d.ID)
+		case !destURL.MatchString(d.URL):
+			return fmt.Errorf("destination %s: %q isn't a rest-server repository URL", d.ID, d.URL)
+		case strings.HasPrefix(d.URL, "rest:http://") && !strings.HasPrefix(d.URL, "rest:http://127.0.0.1:"):
+			return fmt.Errorf("destination %s: only HTTPS, except to this unit itself", d.ID)
+		case !sourceID.MatchString(d.User):
+			return fmt.Errorf("destination %s: account %q", d.ID, d.User)
+		case strings.TrimSpace(d.Name) == "" || len(d.Name) > 64 || strings.ContainsFunc(d.Name, unicode.IsControl):
+			return fmt.Errorf("destination %s: a name of 1 to 64 characters", d.ID)
+		}
+		ids[d.ID] = true
+	}
+	for _, s := range b.Sets {
+		switch {
+		case !sourceID.MatchString(s.ID) || ids[s.ID]:
+			return fmt.Errorf("set ID %q", s.ID)
+		case !strings.HasPrefix(s.Path, "/") || strings.Contains(s.Path, "/../") || strings.HasSuffix(s.Path, "/.."):
+			return fmt.Errorf("set %s: %q isn't an absolute path", s.ID, s.Path)
+		case strings.TrimSpace(s.Name) == "" || len(s.Name) > 64 || strings.ContainsFunc(s.Name, unicode.IsControl):
+			return fmt.Errorf("set %s: a name of 1 to 64 characters", s.ID)
+		}
+		if err := s.Retention.check(); err != nil {
+			return fmt.Errorf("set %s: %w", s.ID, err)
+		}
+		ids[s.ID] = true
+	}
+	for id, f := range b.Folders {
+		if err := f.Retention.check(); err != nil {
+			return fmt.Errorf("folder %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func (r Retention) check() error {
+	switch r.Preset {
+	case "", RetentionDefault, RetentionInbox:
+		return nil
+	case RetentionCustom:
+		if r.Daily < 0 || r.Weekly < 0 || r.Monthly < 0 || r.WithinDays < 0 {
+			return errors.New("negative retention")
+		}
+		if r.Daily == 0 && r.Weekly == 0 && r.Monthly == 0 && r.Yearly == 0 && r.WithinDays == 0 {
+			return errors.New("a custom retention must keep something")
+		}
+		return nil
+	}
+	return fmt.Errorf("retention preset %q", r.Preset)
+}
+
 // Network is how the unit joins the owner's network.
 type Network struct {
 	// WiFiSSID is empty for Ethernet only. The Wi-Fi password is a secret ("network.wifi_password").
@@ -243,6 +367,8 @@ var (
 	duckSub  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	// A source's rest-server account and directory name.
 	sourceID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
+	// A backup destination: a rest-server repository URL without credentials.
+	destURL = regexp.MustCompile(`^rest:https?://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*/$`)
 	// DuckDNS tokens are UUIDs.
 	duckToken = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
@@ -264,6 +390,9 @@ func (d *Document) Validate() error {
 	}
 	if err := d.Target.check(); err != nil {
 		errs = append(errs, fmt.Errorf("target: %w", err))
+	}
+	if err := d.Backups.check(); err != nil {
+		errs = append(errs, fmt.Errorf("backups: %w", err))
 	}
 	if !hhmm.MatchString(d.Updates.RestartWindow) {
 		errs = append(errs, fmt.Errorf("updates.restart_window %q: want HH:MM", d.Updates.RestartWindow))

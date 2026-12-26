@@ -1,6 +1,6 @@
 # 0032 - Backup sets
 
-**Status:** In progress (the set model and derived exclusions work and are verified; the configuration and dashboard editor are left)  
+**Status:** In progress (sets work end to end; the coverage view is left)  
 **Phase:** Phase 006 - Backups  
 **Depends on:** [0031 - restic on the hub](<../0031/task.md>), [0029 - Syncthing on the hub](<../../../Phase 005/tasks/0029/task.md>)
 
@@ -26,5 +26,8 @@ A hub with nested sets backs up every file exactly once per repository (verified
 - **Verified** (`SQUIRREL_RESTIC=… go test ./internal/backup`): nested sets (a folder, a path set in it, another in
   that, an oddly named one, and a sibling whose name starts like another's) back up every file exactly once per
   repository, checked with `restic ls` over all the sets' snapshots.
-- **Left:** sets in the configuration (folder sets from Syncthing's folders, path sets the owner adds) and the
-  dashboard editor showing coverage.
+- **Configuration and dashboard (with 0035):** a set per Syncthing folder (from Syncthing's API, `.stfolder` as the
+  marker; a folder can be skipped), path sets the owner adds on the Backups page, and the list of sets with their
+  folders and policies. Overlapping sets (two on one directory) are refused.
+- **Left:** a coverage view in the editor (which set each part of a folder belongs to), picking a path from the
+  folder's tree rather than typing it.

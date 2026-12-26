@@ -42,7 +42,12 @@ func (s *Server) backupsPage(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, sourceRow{Source: src, Status: st, Known: ok})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return !rows[i].Revoked && rows[j].Revoked })
-	s.render(w, r, "backups", http.StatusOK, pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows})
+	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Hub: doc.Capabilities.SyncHub}
+	if r.URL.Query().Get("started") != "" {
+		d.Notice = "Backup started. Results show below as each set finishes."
+	}
+	s.hubData(r.Context(), &d)
+	s.render(w, r, "backups", http.StatusOK, d)
 }
 
 func (s *Server) addSource(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +88,9 @@ func (s *Server) renderBackupsError(w http.ResponseWriter, r *http.Request, stat
 	for _, src := range doc.Target.Sources {
 		rows = append(rows, sourceRow{Source: src})
 	}
-	s.render(w, r, "backups", status, pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Error: msg})
+	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Error: msg, Hub: doc.Capabilities.SyncHub}
+	s.hubData(r.Context(), &d)
+	s.render(w, r, "backups", status, d)
 }
 
 // sourcePage shows how to connect a computer. It shows secrets, so it's never cached.
@@ -176,3 +183,16 @@ func (s *Server) revokeSource(w http.ResponseWriter, r *http.Request) {
 }
 
 var errNoSource = fmt.Errorf("no such source")
+
+func humanSize(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
+}

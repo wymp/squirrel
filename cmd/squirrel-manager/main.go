@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/auth"
+	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
@@ -31,6 +32,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		os.Exit(runBackup(os.Args[2:]))
+	}
 	listen := flag.String("listen", "127.0.0.1:8080", "address to listen on (Caddy fronts it, S10)")
 	interval := flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile even without changes")
 	unitFile := flag.String("unit", "/var/lib/squirrel/unit.json", "the unit's public facts, written by squirrel-helper firstboot")
@@ -41,6 +45,8 @@ func main() {
 	syncthingEnv := flag.String("syncthing-env", "/var/lib/squirrel/manager/syncthing.env", "Syncthing's environment file (its API key), read by systemd")
 	caddyfile := flag.String("caddyfile", caddy.ConfigFile, "the Caddyfile Caddy reads")
 	caddyBinary := flag.String("caddy", caddy.Binary, "Caddy, to validate the Caddyfile before applying it")
+	backupJob := flag.String("backup-job", backup.JobFile, "the backup job, read by squirrel-backup.service")
+	backupHistory := flag.String("backup-history", backup.HistoryFile, "the backup history, written by squirrel-backup.service")
 	resticAuth := flag.String("restic-auth", target.AuthFile, "rest-server's accounts, read by rest-server")
 	resticBinary := flag.String("restic", restic.Binary, "restic")
 	flag.Parse()
@@ -73,6 +79,14 @@ func main() {
 		AuthFile: *resticAuth,
 		Restic:   &restic.Runner{Binary: *resticBinary, CacheDir: filepath.Join(filepath.Dir(*configFile), "restic-cache")},
 	}
+	backups := &backup.Reconciler{
+		Config:   store.Get,
+		Secrets:  secrets,
+		Folders:  syncthingFolders{secrets},
+		Services: services,
+		JobFile:  *backupJob,
+		History:  *backupHistory,
+	}
 	runner := reconcile.NewRunner(*interval,
 		&syncthing.Reconciler{
 			Config:   store.Get,
@@ -83,6 +97,7 @@ func main() {
 			SyncDir:  syncthing.SyncDir,
 		},
 		targetRec,
+		backups,
 		// After Syncthing's, whose API key it uses.
 		&caddy.Reconciler{
 			Config:   store.Get,
@@ -113,7 +128,11 @@ func main() {
 		},
 		Results:      runner.Results,
 		TargetStatus: targetRec.Status,
-		Log:          log,
+		Backups:      backups,
+		History: func(n int) ([]backup.Result, error) {
+			return backup.ReadHistory(*backupHistory, n)
+		},
+		Log: log,
 	}
 	handler, err := dashboard.Handler()
 	if err != nil {
@@ -148,4 +167,51 @@ func readUnit(path string) (provision.Public, error) {
 		return pub, fmt.Errorf("%s: %w", path, err)
 	}
 	return pub, nil
+}
+
+// runBackup is squirrel-backup.service: it runs the job the manager wrote and appends the results to the history
+// (task 0035). It exits non-zero if any set wasn't backed up completely, so systemd shows the run as failed.
+func runBackup(args []string) int {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	jobFile := fs.String("job", backup.JobFile, "the job the manager wrote")
+	history := fs.String("history", backup.HistoryFile, "where results go")
+	resticBin := fs.String("restic", restic.Binary, "restic")
+	cache := fs.String("cache", filepath.Join(filepath.Dir(backup.HistoryFile), "cache"), "restic's cache")
+	fs.Parse(args)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	r := &backup.Runner{Restic: &restic.Runner{Binary: *resticBin, CacheDir: *cache}, Log: log}
+	results, err := backup.RunJob(ctx, r, *jobFile, *history)
+	if err != nil {
+		log.Error("backup run", "err", err)
+		return 1
+	}
+	failed := 0
+	for _, res := range results {
+		if !res.OK() {
+			failed++
+		}
+	}
+	log.Info("backup run finished", "runs", len(results), "not_ok", failed)
+	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+// syncthingFolders lists Syncthing's folders for the backup sets.
+type syncthingFolders struct{ secrets *config.Secrets }
+
+func (f syncthingFolders) Folders(ctx context.Context) ([]backup.Folder, error) {
+	key, _ := f.secrets.Get(syncthing.APIKeySecret)
+	folders, err := (&syncthing.Client{URL: "http://" + syncthing.GUIAddress, APIKey: key}).Folders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]backup.Folder, len(folders))
+	for i, x := range folders {
+		out[i] = backup.Folder{ID: x.ID, Label: x.Label, Path: x.Path}
+	}
+	return out, nil
 }

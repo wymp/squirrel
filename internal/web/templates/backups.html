@@ -1,8 +1,104 @@
 {{define "content"}}
 <h1>Backups</h1>
-{{if not .Target}}
-<section class="card"><p>This unit isn't a backup target.</p></section>
-{{else}}
+{{if not (or .Target .Hub)}}
+<section class="card"><p>This unit is neither a sync hub nor a backup target.</p></section>
+{{end}}
+{{if .Hub}}
+<section class="card">
+  <h2>This hub's backups</h2>
+  {{with .BackupsState}}<p class="state{{if .Err}} bad{{end}}">{{if .Err}}Problem: {{.Err}}{{else}}{{.Message}}{{end}}</p>{{end}}
+  {{if .JobErr}}<p class="error">{{.JobErr}}</p>{{end}}
+  <form method="post" action="/backups/time" class="row">
+    <label for="time">Every day at</label>
+    <input id="time" name="time" type="time" value="{{if .Doc.Backups.Time}}{{.Doc.Backups.Time}}{{else}}02:30{{end}}" required>
+    <button type="submit" class="secondary-plain">Save</button>
+  </form>
+  {{if .Doc.Backups.Destinations}}
+  <form method="post" action="/backups/now"><button type="submit">Back up now</button></form>
+  {{end}}
+</section>
+<section class="card">
+  <h2>Targets</h2>
+  {{if .Doc.Backups.Destinations}}
+  <table>
+    <tbody>
+    {{range .Doc.Backups.Destinations}}
+      <tr><td>{{.Name}}</td><td><code>{{.URL}}</code></td>
+      <td><form method="post" action="/backups/destinations/{{.ID}}/remove" class="inline"><button type="submit" class="secondary small">Remove</button></form></td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="hint">Removing a target stops new backups to it; what's there stays.</p>
+  {{else}}
+  <p>No backup target yet: this hub's data isn't backed up.</p>
+  {{end}}
+  <details{{if not .Doc.Backups.Destinations}} open{{end}}>
+    <summary>Add a target</summary>
+    <p class="hint">On the target, open Backups → Add a computer, name it after this hub, and paste the settings it
+    gives here. The target needs a public address (Settings → Public address) for now.</p>
+    <form method="post" action="/backups/destinations">
+      <label for="dname">Name</label>
+      <input id="dname" name="name" placeholder="Grandma's" maxlength="64" required>
+      <label for="settings">Settings</label>
+      <textarea id="settings" name="settings" rows="7" required spellcheck="false" autocomplete="off"></textarea>
+      <button type="submit">Add</button>
+    </form>
+  </details>
+</section>
+<section class="card">
+  <h2>What's backed up</h2>
+  {{with .Job}}{{if .Sets}}
+  <table>
+    <thead><tr><th>Set</th><th>Folder</th><th>Keeps</th><th></th></tr></thead>
+    <tbody>
+    {{range .Sets}}
+      <tr><td>{{.Name}}</td><td><code>{{.Path}}</code></td><td>{{policy .Policy}}</td>
+      <td>{{if not .Marker}}<form method="post" action="/backups/sets/{{.ID}}/remove" class="inline"><button type="submit" class="secondary small">Remove</button></form>{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="hint">Each Syncthing folder is a set. A set inside another is left out of the outer one, so every file is
+  backed up once, with the policy of the most specific set it's in. Deleted files stay in backups as long as the
+  policy keeps a snapshot that has them.</p>
+  {{else}}<p>No Syncthing folders yet.</p>{{end}}{{end}}
+  <details>
+    <summary>Add a set inside a folder</summary>
+    <form method="post" action="/backups/sets">
+      <label for="sname">Name</label>
+      <input id="sname" name="name" placeholder="Camera inbox" maxlength="64" required>
+      <label for="spath">Folder path</label>
+      <input id="spath" name="path" placeholder="/srv/squirrel/data/sync/Photos/Inbox" required spellcheck="false">
+      <label for="sret">Keep</label>
+      <select id="sret" name="retention">
+        <option value="default">14 daily, 8 weekly, 24 monthly, yearly forever</option>
+        <option value="inbox">Everything from the last 30 days (deleted files leave the backups after 30 days)</option>
+      </select>
+      <button type="submit">Add</button>
+    </form>
+  </details>
+</section>
+<section class="card">
+  <h2>Recent runs</h2>
+  {{if .History}}
+  <table>
+    <thead><tr><th>When</th><th>Set</th><th>Target</th><th>Result</th></tr></thead>
+    <tbody>
+    {{range .History}}
+      <tr{{if not .OK}} class="bad"{{end}}>
+        <td>{{local .Start}}</td><td>{{.SetName}}</td><td>{{.DestName}}</td>
+        <td>{{if .Refused}}Refused: {{.Refused}}
+          <form method="post" action="/backups/override" class="inline"><input type="hidden" name="set" value="{{.Set}}"><button type="submit" class="secondary small">I've checked: back up anyway</button></form>
+        {{else if .Err}}Failed: {{.Err}}{{else}}{{.Files}} files, {{size .Added}} new{{if .Incomplete}}; some files couldn't be read{{end}}{{if .Override}} (guard overridden){{end}}{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>None yet.</p>
+  {{end}}
+</section>
+{{end}}
+{{if .Target}}
 <section class="card">
   <h2>Computers and hubs backing up here</h2>
   {{if .Sources}}

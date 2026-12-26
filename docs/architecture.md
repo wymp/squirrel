@@ -253,6 +253,11 @@ The backup model (S04–S07, S17, S18, S20):
 - **Passwords (S04):** each repository's password is created with it, and held by **both** its source (to write) and
   its target (to prune, check and restore). The owner also gets every password in a printable recovery kit (§10),
   because a backup that can't be decrypted after losing both units is worthless.
+- **How a hub's backups run** (task 0035): the manager writes a job (each set with its exclusions, each destination
+  with its secrets) into a directory setgid to the backup service's group, and starts `squirrel-backup.service` daily
+  and on demand. That service is unprivileged: its only access to the folders is Syncthing's group (squirrel makes new
+  folders ignore other devices' permission bits, so synced files are group-readable), it can't see the unit key or
+  the other services' state, and it runs at low CPU and I/O priority. Results go to a history the dashboard shows.
 - **Maintenance on the target:** retention (`restic forget --prune`) and integrity checks (`restic check`, with a
   rotating subset of the data) run on the target, directly on the drive. Sources can only append (§9).
 - **Restore:** browse snapshots in the dashboard of a hub (for its sets, on any of its targets) or of a target (for
