@@ -74,7 +74,7 @@ func (s Site) validate() error {
 		}
 	}
 	if s.SyncthingAPIKey != "" && !tokenRE.MatchString(s.SyncthingAPIKey) {
-		errs = append(errs, errors.New("Syncthing's API key is malformed"))
+		errs = append(errs, errors.New("the Syncthing API key is malformed"))
 	}
 	if !pathRE.MatchString(s.Storage) {
 		errs = append(errs, fmt.Errorf("storage path %q", s.Storage))

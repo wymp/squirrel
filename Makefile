@@ -4,17 +4,21 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/wymp/squirrel/internal/version.Version=$(VERSION)
 CMDS    := squirrel-manager squirrel-helper squirrel-provision
 
-.PHONY: all check fmt vet test build build-arm64 clean
+.PHONY: all check fmt vet lint test build build-arm64 clean
 
 all: check build
 
-check: fmt vet test
+check: fmt vet lint test
 
 fmt:
 	@out="$$($(GO) fmt ./...)"; if [ -n "$$out" ]; then echo "gofmt changed:"; echo "$$out"; exit 1; fi
 
 vet:
 	$(GO) vet ./...
+
+# The same linter CI runs.
+lint:
+	$(GO) run honnef.co/go/tools/cmd/staticcheck@latest ./...
 
 test:
 	$(GO) test ./...
