@@ -32,7 +32,7 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 - **Decisions of 2026-12-24/25; don't reopen without the author:** AGPL (S21); an open system of packages on stock
   Raspberry Pi OS (S22); automatic updates for everything (S23); Go (S24); every drive encrypted (S26); the apt
   repository served from this repository's GitHub Pages, offline master key and CI subkey (S27); LVM pools with
-  "space or mirror" per added drive (S28). S25 (the unit key and `squirrel-provision`) is Proposed.
+  "space or mirror" per added drive (S28); reconcilers (S11), the root helper (S13) and the unit key (S25).
 - **The capability model (2026-12-23):** units are a sync hub, a backup target, or both (S01). Any restic client can
   back up to a target (S18), one owner per target (S17), and targets hold their repositories' passwords and prune
   them (S04).
@@ -42,8 +42,6 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
   containers (also in CI). nfpm runs from Docker's `goreleaser/nfpm` image.
 - **Bundled tools:** pinned in `packaging/tools/`; the daily Tools workflow bumps them and cuts patch releases on its
   own once a first release exists. Caddy uses squirrel's own DuckDNS adapter (`caddy-dns/duckdns` has no license).
-- **Proposed decisions built on as if accepted:** S11 (reconcilers), S13 (the helper), S25 (the unit key). The
-  author hasn't confirmed them yet.
 - **Working style:** the author prefers decisions asked one batch at a time, through the question tool when
   available. Decisions and their history go in `docs/decisions.md`, with a dated **History** line when one changes.
 - `scripts/provision.sh` is a 2023 stub, and `docs/history/original-notes.md` the original notes; both are kept for
@@ -51,8 +49,7 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-1. **S11, S13, S25:** the author asked for a detailed explanation of each before deciding (2026-12-25). Explained in
-   the session; waiting on their answer.
+None.
 
-Answered 2026-12-25: the package Maintainer stays the issues URL (no email). For 0026's own-domain test, the author
+Answered 2026-12-25: S11, S13 and S25 accepted. The package Maintainer stays the issues URL (no email). For 0026's own-domain test, the author
 provided a domain and DNS API access (details kept outside the repository).
