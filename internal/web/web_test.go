@@ -21,8 +21,10 @@ import (
 	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
+	"github.com/wymp/squirrel/internal/tunnel"
 )
 
 const (
@@ -650,8 +652,8 @@ func TestPairing(t *testing.T) {
 	pair := func(code string) *httptest.ResponseRecorder {
 		return tg.do(post("/backups/pair", url.Values{"address": {srv.URL}, "code": {code}}, tgSess))
 	}
-	if w := pair(pairing.NewCode()); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "public address first") {
-		t.Fatalf("without a public address: %d", w.Code)
+	if w := pair(pairing.NewCode()); w.Code != http.StatusBadGateway || len(tg.srv.Config.Get().Target.Sources) != 0 {
+		t.Fatalf("without a public address, to a hub that can't relay: %d", w.Code)
 	}
 	tg.srv.Config.Update(tg.srv.Config.Get().Revision, func(d *config.Document) error {
 		d.Public = config.Public{Name: "grandma.duckdns.org", DuckDNS: "grandma"}
@@ -691,6 +693,119 @@ func TestPairing(t *testing.T) {
 	hub.h.ServeHTTP(w, r)
 	if w.Code != http.StatusGone {
 		t.Errorf("the endpoint without a code: %d", w.Code)
+	}
+}
+
+// TestRelayPairing pairs a target with no public address, which the hub then relays (task 0041): the target's
+// tunnel comes up, and the hub's relay reaches the target's rest-server through it.
+func TestRelayPairing(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	hub := newTester(t)
+	hub.srv.Pairing = &pairing.Hub{}
+	hostKey, err := tunnel.Key(hub.secrets, config.TunnelHostKeySecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.srv.Tunnel = tunnel.NewServer(hostKey, quiet)
+	hub.srv.LocalURL = "http://127.0.0.1:8080"
+	hub.h, _ = hub.srv.Handler()
+	hub.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	hubSess := sessionOf(hub.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	hub.srv.Config.Update(hub.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.SyncHub = true
+		d.Public = config.Public{Name: "home.duckdns.org", DuckDNS: "home"}
+		return nil
+	})
+	hub.srv.Backups = &fakeBackups{job: &backup.Job{}}
+	srv := httptest.NewTLSServer(hub.h)
+	defer srv.Close()
+	hubRelays := &relay.Reconciler{Config: hub.srv.Config.Get, Secrets: hub.secrets, Server: hub.srv.Tunnel, Log: quiet}
+
+	rest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "rest-server: "+r.URL.Path)
+	}))
+	defer rest.Close()
+	tg := newTester(t)
+	tg.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	tgSess := sessionOf(tg.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	tg.srv.Config.Update(tg.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.BackupTarget = true
+		return nil
+	})
+	tgRelay := &relay.Reconciler{Config: tg.srv.Config.Get, Secrets: tg.secrets, LocalAddr: strings.TrimPrefix(rest.URL, "http://"), Log: quiet}
+	tg.srv.RelayStatus = tgRelay.TargetConnected
+
+	hub.do(post("/backups/pairing", url.Values{}, hubSess))
+	code, _, _ := hub.srv.Pairing.Current()
+	if w := tg.do(post("/backups/pair", url.Values{"address": {srv.URL}, "code": {code}}, tgSess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("pair: %d\n%s", w.Code, w.Body.String())
+	}
+	hubDoc, tgDoc := hub.srv.Config.Get(), tg.srv.Config.Get()
+	if len(hubDoc.Backups.Destinations) != 1 || len(hubDoc.Backups.Relayed) != 1 || tgDoc.Target.Relay == nil {
+		t.Fatalf("destinations %+v, relayed %+v, relay %+v", hubDoc.Backups.Destinations, hubDoc.Backups.Relayed, tgDoc.Target.Relay)
+	}
+	d, s, rl := hubDoc.Backups.Destinations[0], tgDoc.Target.Sources[0], tgDoc.Target.Relay
+	if d.Relay != unitID || d.URL != "rest:http://127.0.0.1:8080/targets/"+unitID+"/restic/"+s.ID+"/" {
+		t.Errorf("destination %+v", d)
+	}
+	wantTunnel, _ := pairing.TunnelURL(srv.URL)
+	if rl.TunnelURL != wantTunnel || rl.HostKey != tunnel.AuthorizedKey(hostKey.PublicKey()) || rl.PublicURL != hubDoc.Public.URL() {
+		t.Errorf("relay %+v", rl)
+	}
+	// The target's own computers back up through the hub when away.
+	if c := tg.srv.connection(tgDoc, &tgDoc.Target.Sources[0]); c.PublicURL != "rest:"+hubDoc.Public.URL()+"/targets/"+unitID+"/restic/"+s.ID+"/" {
+		t.Errorf("a computer's public URL: %q", c.PublicURL)
+	}
+
+	ctx := context.Background()
+	if _, err := hubRelays.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tgRelay.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !hub.srv.Tunnel.Connected(unitID) {
+		if time.Now().After(deadline) {
+			t.Fatal("the tunnel never came up")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The relay needs no login, and passes a POST without an Origin header (restic isn't a browser).
+	w := httptest.NewRecorder()
+	hub.h.ServeHTTP(w, httptest.NewRequest("POST", "/targets/"+unitID+"/restic/"+s.ID+"/locks/x", strings.NewReader("{}")))
+	if w.Code != http.StatusOK || w.Body.String() != "rest-server: /"+s.ID+"/locks/x" {
+		t.Errorf("through the relay: %d %q", w.Code, w.Body.String())
+	}
+	if page := hub.do(req{method: "GET", path: "/backups", cookie: hubSess}).Body.String(); !strings.Contains(page, `<span class="ok">connected</span>`) {
+		t.Errorf("the hub's page doesn't show the tunnel up")
+	}
+	for deadline = time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, up := tgRelay.TargetConnected(); up {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the target never saw its tunnel up")
+		}
+	}
+	if page := tg.do(req{method: "GET", path: "/backups", cookie: tgSess}).Body.String(); !strings.Contains(page, "Relayed through "+unitID+":\n  <span class=\"ok\">connected") {
+		t.Errorf("the target's page doesn't show the tunnel up:\n%s", page)
+	}
+
+	// Removing the target revokes its key: the tunnel drops at once.
+	hub.do(post("/backups/destinations/"+d.ID+"/remove", url.Values{}, hubSess))
+	if n := len(hub.srv.Config.Get().Backups.Relayed); n != 0 {
+		t.Fatalf("still relaying %d", n)
+	}
+	hubRelays.Reconcile(ctx)
+	if hub.srv.Tunnel.Connected(unitID) {
+		t.Error("still connected after removal")
+	}
+	tg.srv.Config.Update(tg.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Target.Relay = nil
+		return nil
+	})
+	if o, _ := tgRelay.Reconcile(ctx); !o.Changed {
+		t.Error("the target's tunnel wasn't stopped")
 	}
 }
 

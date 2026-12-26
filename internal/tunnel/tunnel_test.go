@@ -31,6 +31,10 @@ func signer(t *testing.T) ssh.Signer {
 func setup(t *testing.T) (*Server, *httptest.Server, *Client) {
 	t.Helper()
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); ok && (u != "hub-aaaaaa" || p != "pw" || r.Header.Get("Cookie") != "") {
+			http.Error(w, "credentials or cookies mangled", http.StatusTeapot)
+			return
+		}
 		io.WriteString(w, "rest-server says hi: "+r.URL.Path)
 	}))
 	t.Cleanup(service.Close)
@@ -164,5 +168,41 @@ func TestReconnects(t *testing.T) {
 	}
 	if body, err := get(t, addr, "/again"); err != nil || !strings.HasSuffix(body, "/again") {
 		t.Fatalf("after reconnect: %q %v", body, err)
+	}
+}
+
+// The hub's relay handler: /targets/<id>/restic/<path> reaches <path> on the target's service, straight through the
+// SSH session (no listener), with the client's credentials and without its cookies.
+func TestRelayHandler(t *testing.T) {
+	srv, _, client := setup(t)
+	relay := httptest.NewServer(srv.RelayHandler())
+	defer relay.Close()
+	do := func(method, path string) (int, string) {
+		req, _ := http.NewRequest(method, relay.URL+path, strings.NewReader("data"))
+		req.SetBasicAuth("hub-aaaaaa", "pw")
+		req.Header.Set("Cookie", "squirrel_session=secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, _ := do("GET", "/targets/t1/restic/repo/config"); code != http.StatusBadGateway {
+		t.Errorf("not connected: %d", code)
+	}
+	if code, _ := do("GET", "/targets/t1/other/x"); code != http.StatusNotFound {
+		t.Errorf("outside restic/: %d", code)
+	}
+	srv.Authorize("t1", client.Key.PublicKey())
+	run(t, client)
+	waitAddr(t, srv, "t1", true)
+	if !client.Connected() || !srv.Connected("t1") {
+		t.Error("not reported connected")
+	}
+	code, body := do("POST", "/targets/t1/restic/repo/data/abc")
+	if code != http.StatusOK || body != "rest-server says hi: /repo/data/abc" {
+		t.Errorf("relayed: %d %q", code, body)
 	}
 }

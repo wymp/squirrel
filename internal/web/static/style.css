@@ -39,6 +39,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: .5rem .5rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; }
 tr.bad td { color: var(--bad); }
+span.ok { color: var(--good); }
+span.bad { color: var(--bad); }
 iframe.syncthing { flex: 1; width: 100%; min-height: calc(100vh - 7rem); border: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 nav.sub { max-width: 26rem; margin: 0 auto 1rem; gap: 1.25rem; }

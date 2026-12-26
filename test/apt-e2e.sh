@@ -225,6 +225,25 @@ if in_unit 'runuser -u squirrel-restic -- cat /var/lib/squirrel/maintenance-job/
 fi
 echo "ok: maintenance pruned per the set's own policy as its own user, and rest-server still serves the repository"
 
+step "relaying: a target with no public address pairs with a hub, which reaches it through a tunnel"
+# The unit pairs with itself (task 0041): as a target with no public address it offers a tunnel key; as the hub it
+# relays it, and backs up through the tunnel (WebSocket through Caddy) to the target's rest-server.
+grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/pairing")" || fail "couldn't make a pairing code"
+code="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups" | grep -oE '<code class="code">[A-Z0-9-]+' | sed 's/.*>//')"
+grep -q "^303" <<<"$(via "--data-urlencode address=$id.local --data-urlencode code=$code https://$id.local/backups/pair")" \
+  || { out 'journalctl -u squirrel-manager -n 20'; fail "relay pairing failed"; }
+for _ in $(seq 30); do grep -q '<span class="ok">connected' <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")" && break; sleep 1; done
+page="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")"
+grep -q "Relayed through $id:" <<<"$page" || fail "the target doesn't show its relay"
+grep -q 'relayed through this hub:' <<<"$page" || fail "the hub doesn't show the relayed target"
+[ "$(grep -c '<span class="ok">connected' <<<"$page")" = 2 ] || { out 'journalctl -u squirrel-manager -n 20'; fail "the tunnel isn't up"; }
+in_unit 'truncate -s0 /var/lib/squirrel/backup/history.jsonl'
+grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/now")" || fail "couldn't start a backup"
+relayed() { out 'cat /var/lib/squirrel/backup/history.jsonl' | grep '"snapshot"' | grep -vc '"destination":"this-unit"'; }
+for _ in $(seq 60); do [ "$(relayed)" -ge 1 ] && break; sleep 1; done
+[ "$(relayed)" -ge 1 ] || { out 'cat /var/lib/squirrel/backup/history.jsonl'; out 'journalctl -u squirrel-backup -n 20'; fail "no backup through the relay"; }
+echo "ok: a target with no public address is relayed by its hub, and the hub backs up through the tunnel"
+
 step "notifications: a webhook set up in the dashboard gets the test message"
 # A webhook receiver next to the repository (the python image has what it takes).
 docker exec -d "$web" python -c '

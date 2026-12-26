@@ -48,12 +48,18 @@ type Offer struct {
 	User         string `json:"user"`
 	RESTPassword string `json:"rest_password"`
 	RepoPassword string `json:"repo_password"`
+	// TunnelKey, from a target with no public address, asks the hub to relay it (task 0041): the target's SSH public
+	// key for the tunnel. URL is then empty; the hub knows where it relays.
+	TunnelKey string `json:"tunnel_key,omitempty"`
 }
 
 // Accept is the hub's answer.
 type Accept struct {
 	Hub  string `json:"hub"`  // the hub's unit ID
 	Name string `json:"name"` // what the target calls it
+	// For a relayed target: the hub's SSH host key (to pin) and its public address (where clients reach the target).
+	HostKey   string `json:"host_key,omitempty"`
+	PublicURL string `json:"public_url,omitempty"`
 }
 
 // Errors.
@@ -250,6 +256,19 @@ func HubURL(address string) (string, error) {
 	}
 	u.Path, u.RawQuery, u.Fragment = Path, "", ""
 	return u.String(), nil
+}
+
+// TunnelURL is the hub's tunnel endpoint at the address an owner typed.
+func TunnelURL(address string) (string, error) {
+	u, err := HubURL(address)
+	if err != nil {
+		return "", err
+	}
+	u = strings.TrimSuffix(u, Path) + "/tunnel/"
+	if rest, ok := strings.CutPrefix(u, "https://"); ok {
+		return "wss://" + rest, nil
+	}
+	return "ws://" + strings.TrimPrefix(u, "http://"), nil
 }
 
 // Pair sends a target's offer to the hub at address and returns the hub's answer. The hub's certificate isn't

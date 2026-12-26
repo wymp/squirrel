@@ -136,6 +136,9 @@ func (s *Server) connection(doc *config.Document, src *config.Source) *connectio
 	}
 	if u := doc.Public.URL(); u != "" {
 		c.PublicURL = "rest:" + u + "/restic/" + src.ID + "/"
+	} else if rl := doc.Target.Relay; rl != nil && rl.PublicURL != "" {
+		// Away from home, through the hub that relays this unit.
+		c.PublicURL = "rest:" + config.RelayBase(rl.PublicURL, s.UnitID) + src.ID + "/"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# restic settings for %q, backing up to %s (squirrel).\n", src.Name, s.UnitID)

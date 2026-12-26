@@ -25,7 +25,8 @@
   <table>
     <tbody>
     {{range .Doc.Backups.Destinations}}
-      <tr><td>{{.Name}}</td><td><code>{{.URL}}</code></td>
+      <tr><td>{{.Name}}</td><td>{{if .Relay}}relayed through this hub:
+      {{if index $.RelayUp .Relay}}<span class="ok">connected</span>{{else}}<span class="bad">not connected</span>{{end}}{{else}}<code>{{.URL}}</code>{{end}}</td>
       <td><form method="post" action="/backups/destinations/{{.ID}}/remove" class="inline"><button type="submit" class="secondary small">Remove</button></form></td></tr>
     {{end}}
     </tbody>
@@ -170,7 +171,12 @@
 </section>
 <section class="card">
   <h2>Pair with a hub</h2>
-  <p class="hint">On the hub, open Backups → Pair a target → Make a pairing code, then enter what it shows.</p>
+  {{with .Doc.Target.Relay}}<p>Relayed through {{.Hub}}:
+  {{if and (eq $.RelayHub .Hub) $.TunnelUp}}<span class="ok">connected</span>{{else}}<span class="bad">not connected</span>
+  — this unit reaches out to the hub itself, so check this unit's internet connection, and that the hub is up.{{end}}</p>{{end}}
+  <p class="hint">On the hub, open Backups → Pair a target → Make a pairing code, then enter what it shows.
+  {{if not .Doc.Public.URL}}This unit has no public address, so the hub will relay it: this unit keeps a connection open
+  to the hub, and backups reach it through that.{{end}}</p>
   <form method="post" action="/backups/pair">
     <label for="haddr">The hub's address</label>
     <input id="haddr" name="address" placeholder="home.duckdns.org:8443" required spellcheck="false" autocomplete="off">

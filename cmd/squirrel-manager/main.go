@@ -28,9 +28,11 @@ import (
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
+	"github.com/wymp/squirrel/internal/tunnel"
 	"github.com/wymp/squirrel/internal/version"
 	"github.com/wymp/squirrel/internal/web"
 )
@@ -109,6 +111,13 @@ func main() {
 		Channels: func() []notify.Channel { return alerts.Channels(store.Get(), secrets) },
 		Log:      log,
 	}
+	hostKey, err := tunnel.Key(secrets, config.TunnelHostKeySecret)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
+		os.Exit(1)
+	}
+	tunnels := tunnel.NewServer(hostKey, log)
+	relays := &relay.Reconciler{Config: store.Get, Secrets: secrets, Server: tunnels, LocalAddr: target.Listen, Log: log}
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
 		Config:       store.Get,
@@ -129,6 +138,7 @@ func main() {
 		},
 		targetRec,
 		maintenance,
+		relays,
 		backups,
 		// After Syncthing's, whose API key it uses.
 		&caddy.Reconciler{
@@ -166,6 +176,9 @@ func main() {
 		Maintenance:  maintenance,
 		Pairing:      &pairing.Hub{},
 		Alerts:       tracker,
+		Tunnel:       tunnels,
+		LocalURL:     "http://" + *listen,
+		RelayStatus:  relays.TargetConnected,
 		History: func(n int) ([]backup.Result, error) {
 			return backup.ReadHistory(*backupHistory, n)
 		},

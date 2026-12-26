@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/wymp/squirrel/internal/atomicfile"
 )
 
@@ -177,9 +179,40 @@ type Capabilities struct {
 // password) and SourceRepoSecret (the repository's; the target holds it to prune, check and restore, S04).
 type Target struct {
 	Sources []Source `json:"sources,omitempty"`
+	// Relay is set when this target has no public address and is reached through a hub's tunnel (S08, task 0041).
+	Relay *TargetRelay `json:"relay,omitempty"`
 	// MaintenanceTime is when the daily maintenance pass starts (HH:MM, the unit's time zone); empty means 04:30.
 	// Each repository gets retention and a check about once a week (task 0042).
 	MaintenanceTime string `json:"maintenance_time,omitempty"`
+}
+
+// TargetRelay is the hub a target keeps its tunnel to. The target's own key is TunnelKeySecret.
+type TargetRelay struct {
+	Hub       string `json:"hub"`        // the hub's unit ID
+	TunnelURL string `json:"tunnel_url"` // wss://<hub>/tunnel/
+	HostKey   string `json:"host_key"`   // the hub's SSH host key, pinned at pairing (authorized-keys format)
+	// PublicURL is the hub's public address, where restic clients anywhere reach this target; empty if the hub has
+	// none (then only the hub itself backs up through it).
+	PublicURL string `json:"public_url,omitempty"`
+}
+
+// RelayedTarget is a target this hub relays: its tunnel key, from pairing.
+type RelayedTarget struct {
+	ID      string    `json:"id"` // the target's unit ID
+	Name    string    `json:"name"`
+	Key     string    `json:"key"` // the target's SSH public key (authorized-keys format)
+	Created time.Time `json:"created"`
+}
+
+// Tunnel secrets: the hub's host key and a target's own key (ed25519 seeds).
+const (
+	TunnelHostKeySecret = "tunnel.host_key"
+	TunnelKeySecret     = "tunnel.key"
+)
+
+// RelayBase is the start of a relayed target's repository URLs on a hub: <hub URL>/targets/<target ID>/restic/.
+func RelayBase(hubURL, targetID string) string {
+	return strings.TrimSuffix(hubURL, "/") + "/targets/" + targetID + "/restic/"
 }
 
 // DefaultMaintenanceTime is when maintenance starts if the owner hasn't chosen: after a hub's default backup time.
@@ -300,7 +333,25 @@ func NewSourceID(name string) string {
 	return fmt.Sprintf("%s-%x", slug, suffix)
 }
 
+// authorizedKey reports whether s is one SSH public key in authorized-keys format.
+func authorizedKey(s string) bool {
+	k, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(s))
+	return err == nil && k != nil && len(strings.TrimSpace(string(rest))) == 0 && !strings.ContainsAny(s, "\n\r")
+}
+
 func (t Target) check() error {
+	if r := t.Relay; r != nil {
+		switch {
+		case !sourceID.MatchString(r.Hub):
+			return fmt.Errorf("relay: hub %q", r.Hub)
+		case !strings.HasPrefix(r.TunnelURL, "wss://") || !notifyURL.MatchString("https://"+strings.TrimPrefix(r.TunnelURL, "wss://")):
+			return fmt.Errorf("relay: tunnel address %q", r.TunnelURL)
+		case !authorizedKey(r.HostKey):
+			return errors.New("relay: the hub's host key isn't an SSH public key")
+		case r.PublicURL != "" && !notifyURL.MatchString(r.PublicURL):
+			return fmt.Errorf("relay: public address %q", r.PublicURL)
+		}
+	}
 	if t.MaintenanceTime != "" && !hhmm.MatchString(t.MaintenanceTime) {
 		return fmt.Errorf("maintenance time %q: want HH:MM", t.MaintenanceTime)
 	}
@@ -334,6 +385,8 @@ type Backups struct {
 	Destinations []Destination `json:"destinations,omitempty"`
 	// Sets are path sets inside folders, with their own retention (S05).
 	Sets []PathSet `json:"sets,omitempty"`
+	// Relayed are the targets this hub relays through its tunnel endpoint (S08, task 0041).
+	Relayed []RelayedTarget `json:"relayed,omitempty"`
 	// Folders holds settings for the folder sets, by Syncthing folder ID; a folder without an entry uses the default
 	// retention.
 	Folders map[string]FolderBackup `json:"folders,omitempty"`
@@ -347,6 +400,8 @@ type Destination struct {
 	URL     string    `json:"url"`
 	User    string    `json:"user"`
 	Created time.Time `json:"created"`
+	// Relay is the target's unit ID when it's reached through this hub's tunnel.
+	Relay string `json:"relay,omitempty"`
 }
 
 // DestRESTSecret and DestRepoSecret name a destination's secrets.
@@ -408,6 +463,23 @@ func (b Backups) check() error {
 			return fmt.Errorf("destination %s: a name of 1 to 64 characters", d.ID)
 		}
 		ids[d.ID] = true
+	}
+	relayed := map[string]bool{}
+	for _, r := range b.Relayed {
+		switch {
+		case !sourceID.MatchString(r.ID) || relayed[r.ID]:
+			return fmt.Errorf("relayed target %q", r.ID)
+		case !authorizedKey(r.Key):
+			return fmt.Errorf("relayed target %s: its key isn't an SSH public key", r.ID)
+		case strings.TrimSpace(r.Name) == "" || len(r.Name) > 64 || strings.ContainsFunc(r.Name, unicode.IsControl):
+			return fmt.Errorf("relayed target %s: a name of 1 to 64 characters", r.ID)
+		}
+		relayed[r.ID] = true
+	}
+	for _, d := range b.Destinations {
+		if d.Relay != "" && !relayed[d.Relay] {
+			return fmt.Errorf("destination %s: relayed through %q, which isn't a relayed target", d.ID, d.Relay)
+		}
 	}
 	for _, s := range b.Sets {
 		switch {

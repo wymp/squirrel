@@ -13,13 +13,19 @@ package tunnel
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -97,6 +103,97 @@ func (s *Server) Addr(targetID string) string {
 		return sess.listener.Addr().String()
 	}
 	return ""
+}
+
+// HostKey is the hub's public host key, which targets pin.
+func (s *Server) HostKey() ssh.PublicKey { return s.hostKey.PublicKey() }
+
+// Connected reports whether a target's tunnel is up.
+func (s *Server) Connected(targetID string) bool { return s.Addr(targetID) != "" }
+
+// Authorized lists the targets with keys.
+func (s *Server) Authorized() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range s.keys {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ErrNotConnected: the target's tunnel isn't up.
+var ErrNotConnected = errors.New("tunnel: the target isn't connected")
+
+// Dial opens a connection to a connected target's service, through its tunnel.
+func (s *Server) Dial(ctx context.Context, targetID string) (net.Conn, error) {
+	s.mu.Lock()
+	sess := s.sessions[targetID]
+	s.mu.Unlock()
+	if sess == nil {
+		return nil, ErrNotConnected
+	}
+	ch, reqs, err := sess.conn.OpenChannel(channelType, nil)
+	if err != nil {
+		return nil, fmt.Errorf("tunnel: %w", err)
+	}
+	go ssh.DiscardRequests(reqs)
+	a, b := net.Pipe()
+	go func() {
+		pipe(b, ch)
+		b.Close()
+	}()
+	return a, nil
+}
+
+// RelayPrefix is where the hub relays targets: /targets/<target ID>/restic/… reaches the target's rest-server.
+const RelayPrefix = "/targets/"
+
+// RelayHandler proxies /targets/<target ID>/restic/<path> to <path> on the target's service, through its tunnel.
+// rest-server on the target does the authentication; cookies aren't passed on.
+func (s *Server) RelayHandler() http.Handler {
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			rest := strings.TrimPrefix(pr.In.URL.Path, RelayPrefix)
+			id, path, _ := strings.Cut(rest, "/")
+			path = strings.TrimPrefix(path, "restic")
+			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", id+".tunnel"
+			pr.Out.URL.Path, pr.Out.URL.RawPath = path, ""
+			pr.Out.Host = "localhost"
+			pr.Out.Header.Del("Cookie")
+		},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				host, _, _ := net.SplitHostPort(addr)
+				return s.Dial(ctx, strings.TrimSuffix(host, ".tunnel"))
+			},
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     90 * time.Second,
+			DisableCompression:  true,
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, ErrNotConnected) {
+				http.Error(w, "the target isn't connected to this hub right now", http.StatusBadGateway)
+				return
+			}
+			s.log.Warn("relay", "path", r.URL.Path, "err", err)
+			http.Error(w, "relay error", http.StatusBadGateway)
+		},
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, RelayPrefix)
+		id, path, ok := strings.Cut(rest, "/")
+		if !ok || id == "" || (path != "restic" && !strings.HasPrefix(path, "restic/")) || strings.Contains(id, ".") {
+			http.NotFound(w, r)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
 }
 
 // ServeHTTP accepts a target's WebSocket connection and serves its tunnel until it ends.
@@ -185,7 +282,12 @@ type Client struct {
 	HTTP      *http.Client  // for the WebSocket dial (TLS settings); nil for the default
 	MaxDelay  time.Duration // the reconnect back-off cap; 0 for 30 s
 	Log       *slog.Logger
+
+	up atomic.Bool
 }
+
+// Connected reports whether the tunnel is up now.
+func (c *Client) Connected() bool { return c.up.Load() }
 
 // Run keeps the tunnel up until ctx is done, reconnecting with capped exponential back-off.
 func (c *Client) Run(ctx context.Context) error {
@@ -238,6 +340,8 @@ func (c *Client) once(ctx context.Context) error {
 		return fmt.Errorf("handshake: %w", err)
 	}
 	defer sconn.Close()
+	c.up.Store(true)
+	defer c.up.Store(false)
 	go ssh.DiscardRequests(reqs)
 	go keepalive(sconn, func() { sconn.Close() })
 	go func() {
@@ -305,4 +409,42 @@ func pipe(a net.Conn, b ssh.Channel) {
 	<-done
 	<-done
 	b.Close()
+}
+
+// Secrets is where keys are kept (the manager's secret store).
+type Secrets interface {
+	Get(name string) (string, bool)
+	Set(name, value string) error
+}
+
+// Key returns the ed25519 key stored under name, making it the first time.
+func Key(secrets Secrets, name string) (ssh.Signer, error) {
+	var priv ed25519.PrivateKey
+	if v, ok := secrets.Get(name); ok && v != "" {
+		seed, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(seed) != ed25519.SeedSize {
+			return nil, fmt.Errorf("tunnel: the key %s is damaged", name)
+		}
+		priv = ed25519.NewKeyFromSeed(seed)
+	} else {
+		var err error
+		if _, priv, err = ed25519.GenerateKey(rand.Reader); err != nil {
+			return nil, err
+		}
+		if err := secrets.Set(name, base64.StdEncoding.EncodeToString(priv.Seed())); err != nil {
+			return nil, err
+		}
+	}
+	return ssh.NewSignerFromKey(priv)
+}
+
+// AuthorizedKey is a public key in authorized-keys format, on one line.
+func AuthorizedKey(k ssh.PublicKey) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
+}
+
+// ParseKey reads an authorized-keys line.
+func ParseKey(s string) (ssh.PublicKey, error) {
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(s))
+	return k, err
 }

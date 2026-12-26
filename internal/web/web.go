@@ -29,6 +29,7 @@ import (
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
+	"github.com/wymp/squirrel/internal/tunnel"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -77,6 +78,11 @@ type Server struct {
 	PairClient *http.Client
 	// Alerts is the notification tracker; nil in tests that don't need it.
 	Alerts Alerts
+	// Tunnel is the hub's tunnel endpoint for relayed targets (task 0041); LocalURL the manager's own address, where
+	// the hub's backups reach them; RelayStatus a target's own tunnel.
+	Tunnel      *tunnel.Server
+	LocalURL    string
+	RelayStatus func() (hub string, up bool)
 }
 
 // Handler returns the dashboard's routes.
@@ -114,6 +120,12 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /backups/pairing", s.requireLogin(http.HandlerFunc(s.startPairing)))
 	mux.Handle("POST /backups/pairing/cancel", s.requireLogin(http.HandlerFunc(s.cancelPairing)))
 	mux.Handle("POST /backups/pair", s.requireLogin(http.HandlerFunc(s.pairWithHub)))
+	if s.Tunnel != nil {
+		// A relayed target's tunnel, and the relay to it; neither uses the dashboard's login (SSH keys, and the
+		// target's rest-server accounts).
+		mux.Handle("GET /tunnel/", s.Tunnel)
+		mux.Handle(tunnel.RelayPrefix, s.Tunnel.RelayHandler())
+	}
 	if s.Pairing != nil {
 		// Called by a target's manager, not a browser: no login and no cookies; the code authenticates it.
 		mux.Handle("POST "+pairing.Path, s.Pairing.Handler(s.acceptPairing))
@@ -156,7 +168,8 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Cache-Control", "no-store")
 		// The pairing endpoint uses no cookies, so there's nothing for another site to ride on.
-		if !safeMethod(r.Method) && !sameOrigin(r) && r.URL.Path != pairing.Path {
+		// Nor does the relay to targets (it passes no cookies on; rest-server's accounts protect it).
+		if !safeMethod(r.Method) && !sameOrigin(r) && r.URL.Path != pairing.Path && !strings.HasPrefix(r.URL.Path, tunnel.RelayPrefix) {
 			http.Error(w, "cross-site request refused", http.StatusForbidden)
 			return
 		}
@@ -326,6 +339,10 @@ type pageData struct {
 	PairCode    string
 	PairExpires time.Time
 	PairAddress string // the hub's public address, for the target to reach it
+	// Relaying (task 0041): on a hub, which relayed targets' tunnels are up; on a target, its own tunnel.
+	RelayUp  map[string]bool
+	RelayHub string
+	TunnelUp bool
 	// Notifications.
 	Notify           config.Notify
 	HasNtfyToken     bool
@@ -347,6 +364,9 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, sta
 	d.LoggedIn = s.loggedIn(r)
 	caps := s.Config.Get().Capabilities
 	d.Hub, d.Target = caps.SyncHub, caps.BackupTarget
+	if d.Target && s.RelayStatus != nil {
+		d.RelayHub, d.TunnelUp = s.RelayStatus()
+	}
 	d.MinLength = auth.MinPasswordLen
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

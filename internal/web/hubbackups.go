@@ -92,6 +92,12 @@ func (s *Server) hubData(ctx context.Context, d *pageData) {
 		d.PairCode, d.PairExpires, _ = s.Pairing.Current()
 		d.PairAddress = strings.TrimPrefix(d.Doc.Public.URL(), "https://")
 	}
+	if s.Tunnel != nil && len(d.Doc.Backups.Relayed) > 0 {
+		d.RelayUp = map[string]bool{}
+		for _, t := range d.Doc.Backups.Relayed {
+			d.RelayUp[t.ID] = s.Tunnel.Connected(t.ID)
+		}
+	}
 	if results, _ := s.Results(); results != nil {
 		if res, ok := results["backups"]; ok {
 			d.BackupsState = &res
@@ -210,6 +216,17 @@ func (s *Server) removeDestination(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		d.Backups.Destinations = keep
+		// Stop relaying a target no destination uses any more; its tunnel key is revoked at once.
+		var relayed []config.RelayedTarget
+		for _, t := range d.Backups.Relayed {
+			for _, x := range keep {
+				if x.Relay == t.ID {
+					relayed = append(relayed, t)
+					break
+				}
+			}
+		}
+		d.Backups.Relayed = relayed
 		return nil
 	})
 }

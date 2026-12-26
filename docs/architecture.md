@@ -280,8 +280,8 @@ The backup model (S04–S07, S17, S18, S20):
 - **Pairing a hub** (task 0040): **Pair a target** on the hub creates a one-time code (80 bits, 15 minutes, one
   use). The target's wizard (or dashboard) takes the hub's address and the code, makes the hub an account and a
   repository, and sends them to the hub, sealed with a key derived from the code, so the exchange needs no trusted
-  certificate and a relay can't read or forge it. Tunnel credentials will join the exchange for relayed targets
-  (0041). Each set's retention travels with its snapshots (§8).
+  certificate and a relay can't read or forge it. A target with no public address sends a tunnel key instead of its
+  URL, and the hub answers with its SSH host key and public address (task 0041). Each set's retention travels with its snapshots (§8).
 - **Hub and target on one unit** (task 0036): the unit is a source of its own target (`this-unit`), backing up
   locally through rest-server under the same append-only rules.
 - **Pairing a restic client:** **Add a computer** on the target (or on the owner's hub, for a relayed target) creates
@@ -298,7 +298,10 @@ The backup model (S04–S07, S17, S18, S20):
   the `.local` name, the unit's CA certificate, which Caddy serves at `/squirrel-ca.crt`.
 - **Connectivity** (S08): see §5. The tunnel is SSH over WebSocket through the hub's existing HTTPS port, built
   into squirrel: an SSH key per target from pairing, the hub's host key pinned by the target, revocation closes the
-  session at once. Each target gets a hub-local listener that Caddy proxies at `/targets/<target ID>/`.
+  session at once. The manager serves the tunnel at `/tunnel/` and the relay at `/targets/<target ID>/restic/`
+  (Caddy's catch-all sends both to it): each request opens an SSH channel to the target's rest-server. The hub's own
+  backups use the relay at the manager's local address; a relayed target's computers use it at the hub's public
+  name. The relay needs no dashboard login; rest-server's accounts protect each repository.
 - **Management:**
   - On the target: storage, sources, each source's last backup and repository size, client retention, checks.
   - On a hub: every target it backs up to, which sets go to which target, schedules and bandwidth windows.

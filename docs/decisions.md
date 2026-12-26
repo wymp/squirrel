@@ -126,6 +126,8 @@ a restart.
   private repositories and append-only all work through the relay, and it recovers from network drops on its own.
   The tunnel is squirrel's own SSH-over-WebSocket code rather than chisel or WireGuard. Pi 3 throughput is still to
   be measured.
+- 2026-12-26: built (task 0041) without the spike's hub-local listener per target: the manager relays each request
+  over an SSH channel itself, so Caddy needs no per-target routes. Keys are exchanged at pairing (0040).
 
 ## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Accepted)
 

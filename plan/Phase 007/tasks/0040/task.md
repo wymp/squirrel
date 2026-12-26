@@ -1,6 +1,6 @@
 # 0040 - Pairing a hub with a target
 
-**Status:** In progress (pairing works for a target with a public address; relayed targets and unpairing from the hub side are left)  
+**Status:** In progress (pairing works, relayed targets included; unpairing from the hub side is left)  
 **Phase:** Phase 007 - Backup targets  
 **Depends on:** [0039 - Backup-target capability](<../0039/task.md>), [0027 - Dashboard app and admin login](<../../../Phase 005/tasks/0027/task.md>)
 
@@ -34,5 +34,7 @@ Pairing works end to end, codes can't be reused, and a revoked hub can no longer
   squirrel's statically built binaries and restic don't do; relaying (0041) is the answer for targets behind NAT.
 - **Verified:** unit tests (codes, sealing, single use, expiry, wrong guesses; both sides through the real handlers
   in one test); `test/apt-e2e.sh`: the endpoint answers through Caddy without a login, and a code shows on the page.
-- **Left:** relayed targets (0041, which adds tunnel credentials to the exchange); unpairing from the hub side telling
+- **Relayed targets** (2026-12-26, with 0041): a target with no public address sends a tunnel key instead of a URL,
+  and the hub answers with its host key and public address; the hub then reaches it through the tunnel.
+- **Left:** unpairing from the hub side telling
   the target (today: remove on the hub, revoke on the target).
