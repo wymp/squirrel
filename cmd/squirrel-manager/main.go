@@ -257,6 +257,11 @@ func main() {
 		Metrics:         unitMetrics.Write,
 		Usage:           usageRec.Latest,
 		FactoryReset:    system.FactoryReset,
+		Health:          func() metrics.Health { return metrics.ReadHealth("", "") },
+		Syncthing: func() *syncthing.Client {
+			key, _ := secrets.Get(syncthing.APIKeySecret)
+			return &syncthing.Client{URL: "http://" + syncthing.GUIAddress, APIKey: key}
+		},
 		Restore: &restore.Manager{
 			Job: backups.Job,
 			// Browsing takes no locks: nothing is left on a target, and a target's maintenance never holds it up.

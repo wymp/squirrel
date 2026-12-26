@@ -1,0 +1,61 @@
+{{define "content"}}
+<h1>Add a device</h1>
+{{with .Pairing}}
+{{if .Err}}<section class="card"><p class="state bad">{{.Err}}</p></section>
+{{else}}
+<section class="card">
+  <h2>1. On the device</h2>
+  <p>Install Syncthing: <a href="https://syncthing.net/downloads/" rel="noreferrer">syncthing.net/downloads</a> lists the apps
+  for phones and computers. In it, add a remote device, and scan this code or paste the ID.</p>
+  <div class="pair">
+    {{.QR}}
+    <p><code class="device">{{.DeviceID}}</code></p>
+  </div>
+  <p class="hint">This unit keeps every folder in full and backs it up. Each device chooses which folders it takes, and
+  can leave out parts of one, so a phone needn't hold everything.</p>
+</section>
+<section class="card">
+  <h2>2. Here: accept it</h2>
+  {{$folders := .Folders}}
+  {{if .Waiting}}
+  {{range .Waiting}}
+  <form method="post" action="/devices/accept" class="device">
+    <input type="hidden" name="device" value="{{.ID}}">
+    <p><strong>{{if .Name}}{{.Name}}{{else}}A device{{end}}</strong> asked to connect {{ago .Time}}{{if .Address}} from {{.Address}}{{end}}.
+    <br><code class="small">{{.ID}}</code></p>
+    <label>Name<input name="name" value="{{if .Name}}{{.Name}}{{else}}New device{{end}}" maxlength="64" required></label>
+    {{if $folders}}
+    <fieldset class="choices">
+      <legend>Folders to share with it</legend>
+      {{range $folders}}<label><input type="checkbox" name="folder" value="{{.ID}}"> <span>{{if .Label}}{{.Label}}{{else}}{{.ID}}{{end}}</span></label>{{end}}
+    </fieldset>
+    {{end}}
+    <div class="row">
+      <button type="submit">Accept</button>
+      <button type="submit" formaction="/devices/dismiss" class="secondary-plain">Not mine</button>
+    </div>
+  </form>
+  {{end}}
+  {{else}}
+  <p>No device is waiting. Once you've added this unit on the device, it shows up here within a minute: reload the page.</p>
+  {{end}}
+</section>
+{{if .Offers}}
+<section class="card">
+  <h2>Folders offered to this unit</h2>
+  {{range .Offers}}
+  <form method="post" action="/devices/folders/accept" class="row">
+    <input type="hidden" name="device" value="{{.Device}}">
+    <input type="hidden" name="folder" value="{{.ID}}">
+    <span><strong>{{.Name}}</strong>, from {{if .DeviceName}}{{.DeviceName}}{{else}}a device{{end}}</span>
+    <button type="submit" class="small">Keep it here</button>
+    <button type="submit" formaction="/devices/folders/dismiss" class="secondary-plain small">Dismiss</button>
+  </form>
+  {{end}}
+  <p class="hint">A folder kept here is synced in full and backed up like the others.</p>
+</section>
+{{end}}
+<p><a href="/syncthing">Syncthing</a> has every device's and folder's settings.</p>
+{{end}}
+{{end}}
+{{end}}

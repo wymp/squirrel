@@ -1,6 +1,7 @@
 {{define "content"}}
 <h1 class="visually-hidden">Syncthing</h1>
 {{if .Hub}}
+<p class="syncbar"><a href="/devices">Add a device</a>: a QR code for Syncthing's apps, and the devices asking to connect.</p>
 <iframe class="syncthing" src="/syncthing/" title="Syncthing"></iframe>
 {{else}}
 <section class="card"><p>This unit isn't a sync hub.</p></section>

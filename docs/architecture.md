@@ -240,8 +240,10 @@ Layout on the drive:
     API-key requests skip: a `SameSite=Strict` session cookie, and refusing cross-site unsafe requests.
   - Squirrel answers Syncthing's first-run questions (usage reporting off unless the owner opts in) and turns off its
     self-upgrade (apt updates it).
-- **Pairing:** the dashboard shows the hub's device ID with a QR code, and walks the owner through adding a device and
-  sharing folders.
+- **Pairing** (**Add a device**): the dashboard shows the hub's device ID with a QR code, lists the devices waiting to
+  connect (Syncthing's pending devices) with the folders to share with each, and lists folders a device offers the hub.
+  The owner accepts or dismisses each; an accepted folder is kept under the sync directory, named from its label. It
+  uses Syncthing's REST API with the manager's API key, so the GUI is there for everything else.
 
 ## 8. Backups
 

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/metrics"
 	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
@@ -98,6 +100,11 @@ type Server struct {
 	Metrics MetricsWriter
 	// SyncthingImport makes an existing Syncthing's identity, devices and folders this unit's (task 0049).
 	SyncthingImport func(ctx context.Context, cert, key, config string) (*syncthing.ImportResult, error)
+	// Health reads the system's vital signs, for the overview (task 0028); nil leaves them out.
+	Health func() metrics.Health
+	// Syncthing is a client for Syncthing's API, for the overview and pairing devices (tasks 0028, 0030); nil on
+	// units without Syncthing.
+	Syncthing func() *syncthing.Client
 	// FactoryReset resets the unit to setup mode, through the helper (task 0018); nil turns it off.
 	FactoryReset func(ctx context.Context, keySuffix string, erase bool) error
 	// Usage is the data volume's space and time-to-full estimate (task 0024); nil without one.
@@ -128,6 +135,11 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /{$}", s.requireLogin(http.HandlerFunc(s.overview)))
 	mux.Handle("GET /syncthing", s.requireLogin(http.HandlerFunc(s.syncthingPage)))
+	mux.Handle("GET /devices", s.requireLogin(http.HandlerFunc(s.devicesPage)))
+	mux.Handle("POST /devices/accept", s.requireLogin(http.HandlerFunc(s.acceptDevice)))
+	mux.Handle("POST /devices/dismiss", s.requireLogin(http.HandlerFunc(s.dismissDevice)))
+	mux.Handle("POST /devices/folders/accept", s.requireLogin(http.HandlerFunc(s.acceptFolder)))
+	mux.Handle("POST /devices/folders/dismiss", s.requireLogin(http.HandlerFunc(s.dismissFolder)))
 	mux.Handle("GET /backups", s.requireLogin(http.HandlerFunc(s.backupsPage)))
 	mux.Handle("POST /backups/now", s.requireLogin(http.HandlerFunc(s.backupNow)))
 	mux.Handle("POST /backups/override", s.requireLogin(http.HandlerFunc(s.backupOverride)))
@@ -189,7 +201,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":       func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy":      describePolicy,
@@ -198,6 +210,8 @@ func (s *Server) parse() error {
 			"date":        func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
 			"base":        path.Base,
 			"days":        usage.Days,
+			"ago":         ago,
+			"dur":         friendlyDuration,
 			"restoreURL":  restoreURL,
 			"downloadURL": downloadURL,
 		}).ParseFS(templateFS, "templates/layout.html", "templates/forms.html", "templates/"+page+".html")
@@ -421,6 +435,8 @@ type pageData struct {
 	Restore      *restoreData
 	Usage        *usage.Estimate
 	ResetStarted bool
+	Overview     *overviewData
+	Pairing      *devicesData
 	// Storage.
 	Pool       *storage.Status
 	Drives     []storage.Drive
@@ -445,4 +461,32 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, sta
 	if err := s.pages[page].Execute(w, d); err != nil && !errors.Is(err, context.Canceled) {
 		s.Log.Error("rendering", "page", page, "err", err)
 	}
+}
+
+// ago says how long ago t was, roughly: "just now", "5 minutes ago", "3 hours ago", "2 days ago".
+func ago(t time.Time) string {
+	d := timeNow().Sub(t)
+	if d < time.Minute {
+		return "just now"
+	}
+	return friendlyDuration(d) + " ago"
+}
+
+// friendlyDuration says a duration roughly, in its largest unit: "5 minutes", "3 hours", "2 days".
+func friendlyDuration(d time.Duration) string {
+	unit := func(n int, name string) string {
+		if n == 1 {
+			return "1 " + name
+		}
+		return strconv.Itoa(n) + " " + name + "s"
+	}
+	switch {
+	case d < time.Minute:
+		return unit(int(d.Seconds()), "second")
+	case d < time.Hour:
+		return unit(int(d.Minutes()), "minute")
+	case d < 48*time.Hour:
+		return unit(int(d.Hours()), "hour")
+	}
+	return unit(int(d.Hours()/24), "day")
 }

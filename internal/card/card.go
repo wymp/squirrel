@@ -49,15 +49,15 @@ Made %s.
 
 // HTML is the card as a printable page.
 func HTML(i Info) ([]byte, error) {
-	wifi, err := qrSVG(WiFiQRPayload(i.UnitID, i.SetupCode))
+	wifi, err := QRSVG(WiFiQRPayload(i.UnitID, i.SetupCode))
 	if err != nil {
 		return nil, err
 	}
-	dev, err := qrSVG(i.SyncthingDeviceID)
+	dev, err := QRSVG(i.SyncthingDeviceID)
 	if err != nil {
 		return nil, err
 	}
-	key, err := qrSVG(i.UnitKey)
+	key, err := QRSVG(i.UnitKey)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +69,9 @@ func HTML(i Info) ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-// qrSVG renders text as an inline SVG QR code with a four-module quiet zone.
-func qrSVG(text string) (template.HTML, error) {
+// QRSVG renders text as an inline SVG QR code with a four-module quiet zone (the card, and the dashboard's device
+// ID for Syncthing's apps).
+func QRSVG(text string) (template.HTML, error) {
 	c, err := qr.Encode(text, qr.M)
 	if err != nil {
 		return "", fmt.Errorf("encoding QR code: %w", err)

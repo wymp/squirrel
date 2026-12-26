@@ -20,12 +20,12 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
 3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
    name.
-4. **No hardware needed, for the migration milestone, in rough order:** 0028 (the hub's overview: health, space,
-   Syncthing's devices and folders, backups per set and target, updates; started: `metrics.ReadHealth` and
-   `syncthing.Client.Summary` are in, the page isn't), 0047's secret and unit-key rotation, then check the "Not
-   started" tasks of Phases 005-007 (0030, 0043) against what's built. 0013 (hardening) waits on the author's answer
-   below. Each privileged step adds a helper operation (0012).
-5. **On hardware later:** relaying (0041) behind a real router, with the Pi 3's throughput through the tunnel; the
+4. **No hardware needed, for the migration milestone, in rough order:** 0043 (managing targets from the hub: which
+   sets go to each, a bandwidth limit, and each target's storage and time-to-full, which needs the target to tell the
+   hub), then 0047's secret rotation; its unit-key rotation waits on question 4 below. 0013 (hardening) waits on
+   questions 1 and 2. Each privileged step adds a helper operation (0012).
+5. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
+   **Add a device** alone (0030); relaying (0041) behind a real router, with the Pi 3's throughput through the tunnel; the
    wizard's network step (0016, with 0015); a real drive prepared and restarted (0020), SMART health (0024), and the
    cipher benchmark (0023).
 
@@ -68,6 +68,13 @@ To ask the author in one batch:
    exists. Without the card: a file on the SD card's boot partition (readable from any computer; physical access to
    the SD card is already full control) that resets the admin password at the next boot (recommended), a USB key
    holding a token, or nothing (reflash).
+4. **0047: the card after rotating the unit key.** The manager never sees the unit key (S25); only the root helper
+   and the printed card hold it. Rotating it re-keys the drives, so the owner needs the new card at once. Options:
+   the helper leaves the new card on the boot partition, as first boot already does for a unit that made its own
+   identity, and removes it once the owner confirms they printed it (recommended: reachable by pulling the SD card or
+   over SSH, and nothing new passes through the web); the same but in a root-only file fetched with `sudo` over SSH;
+   the card's PDF offered once through the dashboard (the key passes through the manager, against S25); or rotation
+   only from the command line.
 
 Answered 2026-12-26: shortening a set's retention needs no owner confirmation on the target; the 14-day floor is
 enough (task 0042, recorded in S04's history).

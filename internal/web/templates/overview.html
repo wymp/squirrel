@@ -15,17 +15,80 @@
   without checking here: <a href="/settings/notifications">set up notifications</a>.</p>{{end}}
 </section>
 {{end}}
+{{$o := .Overview}}
 <section class="card">
   <h2>This unit</h2>
   <dl>
     <dt>Name</dt><dd>{{.Unit}}</dd>
-    <dt>Sync hub</dt><dd>{{if .Doc.Capabilities.SyncHub}}On{{else}}Off{{end}}</dd>
-    <dt>Backup target</dt><dd>{{if .Doc.Capabilities.BackupTarget}}On{{else}}Off{{end}}</dd>
-    <dt>Version</dt><dd>{{.Version}}</dd>
+    <dt>For</dt><dd>{{if and .Doc.Capabilities.SyncHub .Doc.Capabilities.BackupTarget}}Sync hub and backup target{{else if .Doc.Capabilities.SyncHub}}Sync hub{{else if .Doc.Capabilities.BackupTarget}}Backup target{{else}}Not chosen yet{{end}}</dd>
+    <dt>Version</dt><dd>{{.Version}}{{with .UpdateStatus}}{{if .RebootRequired}}; an update needs a restart (<a href="/settings/updates">Updates</a>){{else if not .LastCheck.IsZero}}; updates checked {{ago .LastCheck}}{{end}}{{end}}</dd>
+    {{with $o}}{{with .Health}}
+    {{if .Uptime}}<dt>Up</dt><dd>{{dur .Uptime}}</dd>{{end}}
+    {{if .HasTemp}}<dt>Temperature</dt><dd{{if ge .TempC 80.0}} class="bad"{{end}}>{{printf "%.0f" .TempC}} °C</dd>{{end}}
+    {{if .MemTotal}}<dt>Memory</dt><dd>{{size .MemAvailable}} free of {{size .MemTotal}}</dd>{{end}}
+    {{if .HasLoad}}<dt>Load</dt><dd>{{printf "%.2f" (index .Load 1)}} over 5 minutes, on {{.CPUs}} cores</dd>{{end}}
+    {{end}}{{end}}
+    {{with .Pool}}<dt>Space</dt>{{if .Mounted}}<dd>{{size .Free}} free of {{size .Size}}{{with $.Usage}}{{if not .Full.IsZero}}; full in about {{days .DaysLeft}}{{else if .HasRate}}; not filling up{{end}}{{end}}
+      (<a href="/settings/storage">Storage</a>)</dd>{{else if .Prepared}}<dd class="bad">{{.Problem}} (<a href="/settings/storage">Storage</a>)</dd>{{else}}<dd>No data drive yet (<a href="/settings/storage">Storage</a>)</dd>{{end}}{{end}}
   </dl>
 </section>
+{{if .Hub}}{{with $o}}
 <section class="card">
-  <h2>Services</h2>
+  <h2>Sync</h2>
+  {{if .SyncErr}}<p class="state bad">{{.SyncErr}}</p>
+  {{else}}{{with .Sync}}
+  {{if .Devices}}
+  <p>{{$o.Connected}} of {{len .Devices}} device{{if ne (len .Devices) 1}}s{{end}} connected.</p>
+  <table>
+    <thead><tr><th>Device</th><th>State</th></tr></thead>
+    <tbody>
+    {{range .Devices}}
+      <tr><td>{{.Name}}</td><td>{{if .Paused}}Paused{{else if .Connected}}<span class="ok">Connected</span>{{else if .LastSeen.IsZero}}Never connected{{else}}Last seen {{ago .LastSeen}}{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p>No devices yet: add them in <a href="/syncthing">Syncthing</a> with this unit's device ID.</p>{{end}}
+  {{if .Folders}}
+  <table>
+    <thead><tr><th>Folder</th><th>Here</th><th>Size</th><th>Shared with</th></tr></thead>
+    <tbody>
+    {{range .Folders}}
+      <tr{{if or .Errors (eq .State "error")}} class="bad"{{end}}><td>{{.Name}}</td>
+        <td>{{if .Paused}}Paused{{else if .Errors}}{{.Errors}} file{{if ne .Errors 1}}s{{end}} failing{{else if eq .State "idle"}}{{if .NeedFiles}}{{.NeedFiles}} files waiting{{else}}Up to date{{end}}{{else if eq .State "syncing"}}Syncing: {{size .NeedBytes}} to go{{else if eq .State "scanning"}}Scanning{{else if eq .State "unknown"}}Unknown{{else}}{{.State}}{{end}}</td>
+        <td>{{size .GlobalBytes}}</td><td>{{.Devices}} device{{if ne .Devices 1}}s{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+  <p><a href="/syncthing">Syncthing</a> for devices, folders and their settings.</p>
+  {{end}}{{end}}
+</section>
+<section class="card">
+  <h2>Backups</h2>
+  {{if .Backups}}
+  <table>
+    <thead><tr><th>Set</th><th>Target</th><th>Last complete</th><th>Latest run</th></tr></thead>
+    <tbody>
+    {{range .Backups}}
+      <tr{{if and .Latest (not .OK)}} class="bad"{{end}}><td>{{.Set}}</td><td>{{.Dest}}</td>
+        <td>{{if .LastOK.IsZero}}None yet{{else}}{{ago .LastOK}}{{end}}</td>
+        <td>{{with .Latest}}{{if .OK}}OK{{else if .Refused}}Refused{{else if .Err}}Failed{{else if .Incomplete}}Incomplete{{end}}{{else}}Not run yet{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{if not .NextRun.IsZero}}<p>Next run {{date .NextRun}}. <a href="/backups">Backups</a> · <a href="/backups/restore">Get files back</a></p>{{end}}
+  {{else}}<p>Nothing is backed up yet: <a href="/backups">add a backup target</a>.</p>{{end}}
+</section>
+{{end}}{{end}}
+{{if .Target}}{{with $o}}
+<section class="card">
+  <h2>Backups kept here</h2>
+  {{if .Sources}}<p>{{.Sources}} computer{{if ne .Sources 1}}s and hubs back{{else}} or hub backs{{end}} up here{{if not .LastHere.IsZero}}; the newest backup came {{ago .LastHere}}{{end}}. <a href="/backups">Backups</a></p>
+  {{else}}<p>No other computer backs up here yet: <a href="/backups">add one</a>.</p>{{end}}
+</section>
+{{end}}{{end}}
+<details class="card">
+  <summary>What the unit is doing</summary>
   {{if .Results}}
   <table>
     <thead><tr><th>Part</th><th>State</th><th>Checked</th></tr></thead>
@@ -42,5 +105,5 @@
   {{else}}
   <p>Starting up…</p>
   {{end}}
-</section>
+</details>
 {{end}}

@@ -68,6 +68,18 @@ type configuration struct {
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9 ._-]+`)
 
+// DirName is a folder's directory name in the sync directory: name made safe (letters, digits, spaces, dots, dashes
+// and underscores; not hidden), or else id made safe, or else "folder".
+func DirName(name, id string) string {
+	for _, n := range []string{name, id} {
+		n = strings.TrimSpace(unsafeName.ReplaceAllString(n, "-"))
+		if n != "" && n != "/" && !strings.HasPrefix(n, ".") {
+			return n
+		}
+	}
+	return "folder"
+}
+
 // MergeConfig returns current (squirrel's config.xml) with its devices and folders replaced by old's, each folder's
 // path moved to syncDir/<the old directory's name>. deviceID is the imported certificate's device ID, which old must
 // list (it's the hub itself).
@@ -99,13 +111,7 @@ func MergeConfig(current, old []byte, syncDir, deviceID string) ([]byte, []Impor
 	for i := range folders {
 		f := &folders[i]
 		oldPath := f.attr("path")
-		name := strings.TrimSpace(unsafeName.ReplaceAllString(path.Base(strings.ReplaceAll(oldPath, `\`, "/")), "-"))
-		if name == "" || name == "." || name == ".." || name == "/" || strings.HasPrefix(name, ".") {
-			name = strings.TrimSpace(unsafeName.ReplaceAllString(f.attr("id"), "-"))
-		}
-		if name == "" || strings.HasPrefix(name, ".") {
-			name = "folder"
-		}
+		name := DirName(path.Base(strings.ReplaceAll(oldPath, `\`, "/")), f.attr("id"))
 		unique := name
 		for n := 2; used[unique]; n++ {
 			unique = fmt.Sprintf("%s-%d", name, n)
