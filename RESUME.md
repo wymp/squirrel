@@ -18,9 +18,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
    memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
-3. **Public HTTPS, live (0026):** test the public name end to end: a DuckDNS name on a non-standard external port,
-   and an own domain through CNAMEs (the author provided a test domain; details outside the repository). Then a
-   dashboard form for the public name and token.
+3. **Public HTTPS (0026), the rest:** a dashboard form for the public name and DuckDNS token, renewal alerts (with
+   0014), the CT-log note in the owner docs, and downloading the unit's own CA for the `.local` name.
 4. **No hardware needed, in rough order:** restic and the backup runner (0031, 0035), the backup-target capability
    with rest-server (0039), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
    0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper
@@ -54,5 +53,5 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 None.
 
-Answered 2026-12-25: S11, S13 and S25 accepted. The package Maintainer stays the issues URL (no email). For 0026's own-domain test, the author
-provided a domain and DNS API access (details kept outside the repository).
+Answered 2026-12-25: S11, S13 and S25 accepted. The package Maintainer stays the issues URL (no email). 0026's
+own-domain test used a domain the author provided (details kept outside the repository); done.

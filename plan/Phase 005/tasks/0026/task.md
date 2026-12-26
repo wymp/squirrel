@@ -1,6 +1,6 @@
 # 0026 - Public HTTPS and dynamic DNS
 
-**Status:** In progress (Caddy fronts the dashboard on the LAN name; the public name is built but not yet tested live)  
+**Status:** In progress (Caddy fronts the dashboard on the LAN name and the public name, verified live; the dashboard form and renewal alerts are left)  
 **Phase:** Phase 005 - Hub  
 **Depends on:** [0006 - Spike: public HTTPS on any port](<../../../Phase 001/tasks/0006/task.md>), [0011 - Configuration document and reconciler framework](<../../../Phase 002/tasks/0011/task.md>)
 
@@ -42,8 +42,14 @@ own-domain CNAME path.
   redirected, a logged-out browser sent to the login, Syncthing's API refused without a session, the setup-code login
   and password through Caddy, then Syncthing's GUI and API open; and in Chromium: the dashboard's Syncthing page
   framing Syncthing's GUI with one login.
+- **Live test (2026-12-25):** the packaged Caddy with a Caddyfile from `Render`, against Let's Encrypt's staging CA,
+  behind a home router forwarding external port 8443:
+  - a DuckDNS name: the dynamic-DNS app set the address, a certificate came in seconds, and the site answered on
+    `https://<name>.duckdns.org:8443`;
+  - an own domain, with `<host>` and `_acme-challenge.<host>` both CNAMEs to the DuckDNS name: a certificate through
+    `dns_challenge_override_domain`, and the site answered on port 8443.
+  Renewal wasn't observed (it's weeks away); it takes the same DNS-01 path, and Caddy fetched the CA's renewal info.
 - **Left:**
-  - a live test on a public name: a DuckDNS name on a non-standard external port, and an own domain through CNAMEs;
   - a dashboard form for the public name and DuckDNS token (until then it's set in the configuration file; the
     setup wizard, 0016, also asks for it);
   - alerts on failing renewals (with 0014's alerts), and the CT-log note in the owner docs;

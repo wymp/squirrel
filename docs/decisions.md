@@ -122,7 +122,7 @@ a restart.
   The tunnel is squirrel's own SSH-over-WebSocket code rather than chisel or WireGuard. Pi 3 throughput is still to
   be measured.
 
-## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Accepted; CNAME path to verify live)
+## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Accepted)
 
 Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner can forward **any** external port.
 - **DuckDNS** comes first: one token handles both the address updates and the certificate challenge.
@@ -137,6 +137,9 @@ Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner
 - 2026-12-25: the DuckDNS provider is squirrel's own small adapter over `libdns/duckdns` (MIT), because
   `caddy-dns/duckdns` has no license and can't be redistributed in a binary. Same module ID and Caddyfile syntax;
   verified with a live staging certificate.
+- 2026-12-25: the CNAME path verified live (task 0026): with `<host>` and `_acme-challenge.<host>` both CNAMEs to
+  the DuckDNS name, squirrel's rendered Caddyfile got a Let's Encrypt (staging) certificate for the own domain, and
+  the site answered on a forwarded non-standard port.
 
 ## S10: Caddy fronts everything; Syncthing's interface is served on the hub's own domain (Accepted)
 
