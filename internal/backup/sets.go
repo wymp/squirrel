@@ -95,14 +95,7 @@ func parentSet(inner, outer string, sets []Set) bool {
 func ExcludePatterns(dirs []string) []string {
 	out := make([]string, len(dirs))
 	for i, d := range dirs {
-		var b strings.Builder
-		for _, r := range d {
-			if strings.ContainsRune(`*?[]\`, r) {
-				b.WriteByte('\\')
-			}
-			b.WriteRune(r)
-		}
-		out[i] = b.String()
+		out[i] = restic.EscapePattern(d)
 	}
 	return out
 }

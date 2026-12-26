@@ -15,4 +15,9 @@ d /var/lib/squirrel/backup 2750 squirrel-backup squirrel -
 d /var/lib/squirrel/maintenance-job 2750 squirrel squirrel-maint -
 # Maintenance's state and restic cache; setgid, so the manager's group reads the state.
 d /var/lib/squirrel/maintenance 2750 squirrel-maint squirrel -
+# The manager writes a restore job (one target's secrets) here; Syncthing's group may delete it, which the restore
+# service does once it has read it (task 0037).
+d /var/lib/squirrel/restore-job 2770 squirrel squirrel-syncthing -
+# The restore service's status and restic cache; setgid, so the manager's group reads the status.
+d /var/lib/squirrel/restore 2750 squirrel-syncthing squirrel -
 d /var/lib/squirrel/syncthing 0700 squirrel-syncthing squirrel-syncthing -

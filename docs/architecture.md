@@ -218,6 +218,11 @@ Layout on the drive:
   restic/<source ID>/     backup target: one repository per source (S20)
 ```
 
+- **Space** (task 0024): the manager samples the data volume every 6 hours and fits its growth over the last 30
+  days. The storage card shows how full it is and roughly when it fills. A hub also shows how many more files fit,
+  where a unit that keeps its own backups needs about 2.1 GB per GB of files. An alert fires at 90%, or when the
+  volume will be full within a month.
+
 ## 7. Sync (hub)
 
 - **Syncthing** runs as an unprivileged service user. New folders default to `/srv/squirrel/data/sync/`.
@@ -281,9 +286,18 @@ The backup model (S04–S07, S17, S18, S20):
 - **How retention reaches the target:** each hub snapshot carries its set's policy as a tag (`squirrel-keep:…`); the
   newest decides. A client's policy is set on the target, and applies to repositories without hub sets. Every policy also keeps everything from the last 14 days,
   so a taken-over source can't have its history pruned at once.
-- **Restore:** browse snapshots in the dashboard of a hub (for its sets, on any of its targets) or of a target (for
-  any of its sources), and restore files or folders to a separate restore location. Writing over live files requires
-  an explicit choice.
+- **Restore** (task 0037): on a hub, **Backups → Get files back** browses any of its targets by set, date and path:
+  every set found in the repository, including ones no longer configured. A file downloads as itself and a folder as a
+  zip, streamed by the manager (`restic dump`). Files and folders restore into a new folder, `Restored <date of the
+  backup>`, inside the set's own folder, so it syncs to the owner's devices and nothing live changes; or, with an
+  explicit yes, over the live files (files added since stay). The manager browses without taking restic's locks, so
+  nothing is left on a target and its maintenance never holds browsing up. Restoring itself is
+  `squirrel-restore.service`, which runs **as Syncthing's user**, so restored files belong to Syncthing like the rest of
+  the folder. It gets one target's secrets through a job file the manager writes, and deletes that file as soon as it
+  has read it. Syncthing's user already holds all the live data, so the secrets only add read access to older
+  versions, and append-only access at the target. The status it reports shows on the page. A set outside the data
+  volume can't be restored into (the service writes only there), but it can be downloaded. A target's own dashboard
+  doesn't browse its sources' repositories yet; the recovery kit restores them with plain restic.
 - **Offline copies:**
   - A USB drive plugged into any squirrel unit: `restic copy` from a repository, with the same chunking settings, so
     later copies are incremental.

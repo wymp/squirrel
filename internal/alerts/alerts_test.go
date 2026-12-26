@@ -15,6 +15,7 @@ import (
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 )
 
 func TestCurrent(t *testing.T) {
@@ -73,6 +74,9 @@ func TestCurrent(t *testing.T) {
 		Storage: func(context.Context) (*storage.Status, error) {
 			return &storage.Status{Prepared: true, Problem: "a drive is missing: Expansion HDD (NAAB1)"}, nil
 		},
+		Usage: func() *usage.Estimate {
+			return &usage.Estimate{Time: now, Size: 1000 << 30, Free: 200 << 30, HasRate: true, Rate: 10 << 30, Full: now.Add(20 * 24 * time.Hour)}
+		},
 		Now: func() time.Time { return now },
 	}
 	var keys []string
@@ -85,7 +89,7 @@ func TestCurrent(t *testing.T) {
 	want := []string{
 		"backup:docs:gma", "backup:never:gma", "backup:new:gma", "backup:pics:gma",
 		"maintenance:laptop-aaaaaa", "overdue:docs:gma", "overdue:never:gma",
-		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa", "storage", "updates:failed", "updates:rolledback", "updates:stale",
+		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa", "storage", "storage:space", "updates:failed", "updates:rolledback", "updates:stale",
 	}
 	if strings.Join(keys, " ") != strings.Join(want, " ") {
 		t.Errorf("keys:\n got %v\nwant %v", keys, want)
@@ -97,6 +101,7 @@ func TestCurrent(t *testing.T) {
 		"stale:laptop-aaaaaa": "Laptop's last backup here was 4 days ago",
 		"storage":             "Data drive offline: A drive is missing: Expansion HDD (NAAB1). Syncthing",
 		"updates:stale":       "was 9 days ago",
+		"storage:space":       "The data drive will be full soon: At the rate it has grown lately (10.0 GiB a day), the data volume fills in about 20 days, around",
 		"updates:failed":      "Updates failed to install: Installing the upgrades failed!",
 		"updates:rolledback":  "Squirrel 0.4.0 didn't work on this unit (failing: caddy), so 0.3.0 was put back.",
 	} {
@@ -105,7 +110,12 @@ func TestCurrent(t *testing.T) {
 		}
 	}
 	doc.Capabilities.SyncHub, doc.Capabilities.BackupTarget = false, false
-	s.Results, s.Storage, s.Updates = nil, nil, nil
+	full := &usage.Estimate{Size: 100, Free: 5}
+	s.Results, s.Storage, s.Updates, s.Usage = nil, nil, nil, func() *usage.Estimate { return full }
+	if got := s.Current(context.Background()); len(got) != 1 || got[0].Key != "storage:space" || !strings.Contains(got[0].Title, "nearly full") || !strings.Contains(got[0].Message, "95% of the data volume") {
+		t.Errorf("nearly full: %+v", got)
+	}
+	s.Results, s.Storage, s.Updates, s.Usage = nil, nil, nil, nil
 	if got := s.Current(context.Background()); len(got) != 0 {
 		t.Errorf("neither capability: %+v", got)
 	}

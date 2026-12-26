@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 )
 
 // Sources is where the metrics come from; any may be nil on a unit without that part.
@@ -31,6 +33,7 @@ type Sources struct {
 	Results      func() (map[string]reconcile.Result, int)
 	Storage      func(ctx context.Context) (*storage.Status, error)
 	Updates      func() *updates.Status
+	Usage        func() *usage.Estimate
 	History      func(n int) ([]backup.Result, error)
 	TargetStatus func() map[string]target.SourceStatus
 	Maintenance  func() (*maintain.State, error)
@@ -78,6 +81,16 @@ func (s Sources) Write(ctx context.Context, out io.Writer) error {
 	if s.Storage != nil {
 		if st, err := s.Storage(ctx); err == nil {
 			s.storage(w, st)
+		}
+	}
+	if s.Usage != nil {
+		if e := s.Usage(); e != nil && e.HasRate {
+			w.family("squirrel_storage_growth_bytes_per_day", "gauge", "How fast the data volume has filled over the last 30 days (negative when it shrank).")
+			w.sample("squirrel_storage_growth_bytes_per_day", e.Rate)
+			if !e.Full.IsZero() {
+				w.family("squirrel_storage_full_timestamp_seconds", "gauge", "Roughly when the data volume fills at that rate.")
+				w.sample("squirrel_storage_full_timestamp_seconds", float64(e.Full.Unix()))
+			}
 		}
 	}
 	if s.Updates != nil {
@@ -207,54 +220,94 @@ func (s Sources) maintenance(w *writer, st *maintain.State) {
 
 // system reads uptime, load, memory and the SoC's temperature.
 func (s Sources) system(w *writer) {
-	proc := s.ProcDir
-	if proc == "" {
-		proc = "/proc"
+	h := ReadHealth(s.ProcDir, s.ThermalFile)
+	if h.Uptime > 0 {
+		w.family("squirrel_system_uptime_seconds", "gauge", "How long the system has been up.")
+		w.sample("squirrel_system_uptime_seconds", h.Uptime.Seconds())
 	}
-	if data, err := os.ReadFile(proc + "/uptime"); err == nil {
-		if f := strings.Fields(string(data)); len(f) > 0 {
-			if v, err := strconv.ParseFloat(f[0], 64); err == nil {
-				w.family("squirrel_system_uptime_seconds", "gauge", "How long the system has been up.")
-				w.sample("squirrel_system_uptime_seconds", v)
-			}
+	if h.HasLoad {
+		w.family("squirrel_system_load", "gauge", "The load average, over 1, 5 and 15 minutes.")
+		for i, period := range []string{"1m", "5m", "15m"} {
+			w.sample("squirrel_system_load", h.Load[i], "period", period)
 		}
 	}
-	if data, err := os.ReadFile(proc + "/loadavg"); err == nil {
-		if f := strings.Fields(string(data)); len(f) >= 3 {
-			w.family("squirrel_system_load", "gauge", "The load average, over 1, 5 and 15 minutes.")
-			for i, period := range []string{"1m", "5m", "15m"} {
-				if v, err := strconv.ParseFloat(f[i], 64); err == nil {
-					w.sample("squirrel_system_load", v, "period", period)
-				}
-			}
-		}
+	if h.MemTotal > 0 {
+		w.family("squirrel_system_memory_bytes", "gauge", "Memory: total and available.")
+		w.sample("squirrel_system_memory_bytes", float64(h.MemTotal), "kind", "total")
+		w.sample("squirrel_system_memory_bytes", float64(h.MemAvailable), "kind", "available")
 	}
-	if data, err := os.ReadFile(proc + "/meminfo"); err == nil {
-		mem := map[string]float64{}
-		for _, line := range strings.Split(string(data), "\n") {
-			name, rest, ok := strings.Cut(line, ":")
-			if f := strings.Fields(rest); ok && len(f) > 0 {
-				if v, err := strconv.ParseFloat(f[0], 64); err == nil {
-					mem[name] = v * 1024
-				}
-			}
-		}
-		if total, ok := mem["MemTotal"]; ok {
-			w.family("squirrel_system_memory_bytes", "gauge", "Memory: total and available.")
-			w.sample("squirrel_system_memory_bytes", total, "kind", "total")
-			w.sample("squirrel_system_memory_bytes", mem["MemAvailable"], "kind", "available")
-		}
+	if h.HasTemp {
+		w.family("squirrel_system_temperature_celsius", "gauge", "The SoC's temperature.")
+		w.sample("squirrel_system_temperature_celsius", h.TempC)
 	}
-	thermal := s.ThermalFile
+}
+
+// Health is the system's vital signs; what can't be read is left zero.
+type Health struct {
+	Uptime                 time.Duration
+	Load                   [3]float64 // 1, 5 and 15 minutes
+	HasLoad                bool
+	MemTotal, MemAvailable int64
+	TempC                  float64
+	HasTemp                bool
+	CPUs                   int
+}
+
+// ReadHealth reads the system's vital signs from procDir (default /proc) and the SoC's thermal zone (default
+// /sys/class/thermal/thermal_zone0/temp).
+func ReadHealth(procDir, thermal string) Health {
+	if procDir == "" {
+		procDir = "/proc"
+	}
 	if thermal == "" {
 		thermal = "/sys/class/thermal/thermal_zone0/temp"
 	}
-	if data, err := os.ReadFile(thermal); err == nil {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64); err == nil {
-			w.family("squirrel_system_temperature_celsius", "gauge", "The SoC's temperature.")
-			w.sample("squirrel_system_temperature_celsius", v/1000)
+	var h Health
+	if data, err := os.ReadFile(procDir + "/uptime"); err == nil {
+		if f := strings.Fields(string(data)); len(f) > 0 {
+			if v, err := strconv.ParseFloat(f[0], 64); err == nil {
+				h.Uptime = time.Duration(v * float64(time.Second))
+			}
 		}
 	}
+	if data, err := os.ReadFile(procDir + "/loadavg"); err == nil {
+		if f := strings.Fields(string(data)); len(f) >= 3 {
+			h.HasLoad = true
+			for i := range 3 {
+				if v, err := strconv.ParseFloat(f[i], 64); err == nil {
+					h.Load[i] = v
+				} else {
+					h.HasLoad = false
+				}
+			}
+		}
+	}
+	if data, err := os.ReadFile(procDir + "/meminfo"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			name, rest, ok := strings.Cut(line, ":")
+			f := strings.Fields(rest)
+			if !ok || len(f) == 0 {
+				continue
+			}
+			v, err := strconv.ParseInt(f[0], 10, 64)
+			if err != nil {
+				continue
+			}
+			switch name {
+			case "MemTotal":
+				h.MemTotal = v * 1024
+			case "MemAvailable":
+				h.MemAvailable = v * 1024
+			}
+		}
+	}
+	if data, err := os.ReadFile(thermal); err == nil {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64); err == nil {
+			h.TempC, h.HasTemp = v/1000, true
+		}
+	}
+	h.CPUs = runtime.NumCPU()
+	return h
 }
 
 // writer writes the text format.

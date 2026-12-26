@@ -34,6 +34,7 @@ import (
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 )
 
 const (
@@ -1014,6 +1015,21 @@ func TestStorage(t *testing.T) {
 	page = tt.do(req{method: "GET", path: "/settings/storage?replacing=1", cookie: sess}).Body.String()
 	if !strings.Contains(page, "leaving</td>") || !strings.Contains(page, "A drive is being replaced") || strings.Contains(page, `action="/settings/storage/replace"`) {
 		t.Errorf("while replacing:\n%s", page)
+	}
+	// Space and the estimate (task 0024).
+	tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error { d.Capabilities.SyncHub = true; return nil })
+	est := &usage.Estimate{Time: time.Now(), Size: 100 << 30, Free: 40 << 30, Factor: 1}
+	est.RoomForFiles = est.Free
+	tt.srv.Usage = func() *usage.Estimate { return est }
+	if page := tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String(); !strings.Contains(page, "60% used.") ||
+		!strings.Contains(page, "comes after a few days") || !strings.Contains(page, "Room for about 40.0 GiB more files.") {
+		t.Errorf("no history:\n%s", page)
+	}
+	est.HasRate, est.Rate, est.Factor = true, 1<<30, usage.LocalBackupFactor
+	est.Full = est.Time.Add(40 * 24 * time.Hour)
+	if page := tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String(); !strings.Contains(page, "1.0 GiB a day, it fills in about 5 weeks, around "+est.Full.Local().Format("January 2006")) ||
+		!strings.Contains(page, "counting the backups this unit keeps of them") {
+		t.Errorf("an estimate:\n%s", page)
 	}
 }
 

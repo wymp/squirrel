@@ -1,0 +1,37 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+<section class="card narrow">
+  <h1>Reset</h1>
+  {{if .ResetStarted}}
+  <p class="state">The unit is resetting. In a minute it's back in setup mode: log in with the setup code on the unit card,
+  as on the first day, and set it up again.</p>
+  {{else}}
+  <p><strong>Forgot the admin password?</strong> That needs no reset: "Forgot the password?" on the login page takes the setup
+  code from the unit card.</p>
+  <h2>Factory reset</h2>
+  <p>Back to setup mode, as if newly installed: every setting, password, paired computer and target, and Syncthing's
+  devices and folders go. What stays: the unit's identity and card, its Syncthing device ID, and installed updates.</p>
+  <p class="hint">Backups at other targets stay there, but this unit no longer has their passwords: keep your
+  <a href="/settings/recovery">recovery kit</a> first. Computers backing up to this unit need pairing again.</p>
+  <form method="post" action="/settings/reset">
+    {{if .Pool}}
+    <fieldset class="choices">
+      <legend>The data on the drives</legend>
+      <label><input type="radio" name="data" value="keep" checked>
+        <span>Keep it: the folders and backups stay on the drives, and a Syncthing folder set up again at the same place
+        finds its files.</span></label>
+      <label><input type="radio" name="data" value="erase">
+        <span><strong>Erase it</strong>: every drive's encryption header is destroyed, which makes what's on it unreadable at
+        once, even with the unit card. For a unit leaving your hands.</span></label>
+    </fieldset>
+    <label><input type="checkbox" name="erase" value="yes" class="inline"> Yes, erase the data (only needed for the second
+    choice)</label>
+    {{end}}
+    <label for="key_suffix">The last 4 characters of the unit key, from the card</label>
+    <input id="key_suffix" name="key_suffix" autocomplete="off" maxlength="9" required>
+    <label><input type="checkbox" name="confirm" value="yes" class="inline" required> Yes, reset this unit</label>
+    <button type="submit" class="danger">Reset this unit</button>
+  </form>
+  {{end}}
+</section>
+{{end}}

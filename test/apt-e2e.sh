@@ -268,6 +268,54 @@ for _ in $(seq 60); do [ "$(relayed)" -ge 1 ] && break; sleep 1; done
 [ "$(relayed)" -ge 1 ] || { out 'cat /var/lib/squirrel/backup/history.jsonl'; out 'journalctl -u squirrel-backup -n 20'; fail "no backup through the relay"; }
 echo "ok: a target with no public address is relayed by its hub, and the hub backs up through the tunnel"
 
+step "getting files back: a deleted folder, from the hub's own target and from the relayed one"
+# A folder in the Syncthing folder, backed up to both targets (task 0037).
+in_unit 'mkdir -p "/srv/squirrel/data/sync/Docs/Trip [1]/day 1" && echo one > "/srv/squirrel/data/sync/Docs/Trip [1]/day 1/a.txt" &&
+  echo two > "/srv/squirrel/data/sync/Docs/Trip [1]/b.txt" && chown -R squirrel-syncthing: "/srv/squirrel/data/sync/Docs/Trip [1]" &&
+  chmod -R u=rwX,g=rX,o= "/srv/squirrel/data/sync/Docs/Trip [1]"'
+in_unit 'truncate -s0 /var/lib/squirrel/backup/history.jsonl'
+grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/now")" || fail "couldn't start a backup"
+docs_runs() { out 'cat /var/lib/squirrel/backup/history.jsonl' | grep '"set":"folder-docs-0001"' | grep -c '"snapshot"'; }
+for _ in $(seq 90); do [ "$(docs_runs)" -ge 2 ] && break; sleep 1; done
+[ "$(docs_runs)" -ge 2 ] || { out 'cat /var/lib/squirrel/backup/history.jsonl'; fail "the folder wasn't backed up to both targets"; }
+in_unit 'rm -rf "/srv/squirrel/data/sync/Docs/Trip [1]"'
+page() { out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar 'https://$id.local$1'"; }
+grep -q "Which target?" <<<"$(page /backups/restore)" || fail "no choice of targets to restore from"
+relayed_dest="$(page /backups/restore | grep -oE 'restore\?dest=[a-z0-9-]+' | sed 's/.*=//' | grep -vx this-unit | head -1)"
+[ -n "$relayed_dest" ] || fail "the relayed target isn't offered"
+latest() { page "/backups/restore?dest=$1" | grep -oE "dest=$1&amp;snap=[0-9a-f]{64}" | head -1 | sed 's/.*snap=//'; }
+restored() { # TEXT WHAT: wait for the restore whose status has TEXT to finish
+  for _ in $(seq 60); do
+    p="$(page /backups/restore)"
+    grep -q "<h2>Restored</h2>" <<<"$p" && grep -q "$1" <<<"$p" && return 0
+    sleep 1
+  done
+  page /backups/restore; out 'journalctl -u squirrel-restore -n 20'; fail "the restore didn't finish: $2"
+}
+# From the hub's own target, into a new folder beside the live files.
+snap="$(latest this-unit)"
+[ -n "$snap" ] || { page /backups/restore?dest=this-unit; fail "no backups listed at the hub's own target"; }
+grep -q "Trip \[1\]/" <<<"$(page "/backups/restore?dest=this-unit&snap=$snap")" || fail "the folder isn't in the backup's listing"
+grep -q "^200" <<<"$(via "'https://$id.local/backups/restore/download?dest=this-unit&snap=$snap&path=/doc1.txt'")" || fail "couldn't download a file"
+grep -qx "doc 1" <<<"$(page "/backups/restore/download?dest=this-unit&snap=$snap&path=/doc1.txt")" || fail "the downloaded file is wrong"
+grep -q "^303 https://$id.local/backups/restore?started=1" <<<"$(via "--data-urlencode dest=this-unit --data-urlencode snap=$snap \
+  --data-urlencode at=/ --data-urlencode 'path=/Trip [1]' --data-urlencode mode=beside https://$id.local/backups/restore")" \
+  || fail "couldn't start a restore"
+restored "into <strong>Docs/Restored " "from the hub's own target"
+grep -qx one <<<"$(out 'cat /srv/squirrel/data/sync/Docs/Restored\ */Trip\ \[1\]/day\ 1/a.txt')" || fail "the folder wasn't restored beside the live files"
+grep -qx squirrel-syncthing <<<"$(out 'stat -c %U /srv/squirrel/data/sync/Docs/Restored\ */Trip\ \[1\]/b.txt')" || fail "restored files don't belong to Syncthing"
+in_unit 'test ! -e /var/lib/squirrel/restore-job/job.json' || fail "the restore job (with a target's secrets) is still there"
+# From the relayed target, where it was: writing over the live files needs the owner's yes.
+snap="$(latest "$relayed_dest")"
+[ -n "$snap" ] || fail "no backups listed at the relayed target"
+form="--data-urlencode dest=$relayed_dest --data-urlencode snap=$snap --data-urlencode at=/ --data-urlencode 'path=/Trip [1]' --data-urlencode mode=over"
+grep -q "^400" <<<"$(via "$form https://$id.local/backups/restore")" || fail "a restore over the live files ran without a yes"
+grep -q "^303" <<<"$(via "$form --data-urlencode confirm=yes https://$id.local/backups/restore")" || fail "couldn't restore over the live files"
+restored "over the files in Docs" "from the relayed target"
+grep -qx one <<<"$(out 'cat "/srv/squirrel/data/sync/Docs/Trip [1]/day 1/a.txt"')" || fail "the folder isn't back where it was"
+in_unit 'rm -rf /srv/squirrel/data/sync/Docs/Restored\ *'
+echo "ok: a deleted folder comes back from the hub's own target and the relayed one, through the dashboard, as Syncthing's"
+
 step "a drive: encrypted, pooled, holding what was there, and never mistaken for an empty folder when it's missing"
 # A loop device stands in for a USB drive (task 0020); the helper offers loop devices only with this drop-in. The
 # container's /dev has only the loop devices the host had when it started: make the next one's node if it's missing.
@@ -469,6 +517,45 @@ for _ in $(seq 20); do
 done
 grep -q "0.3.0 didn't work on this unit" <<<"$page" || { echo "$page"; fail "the rollback isn't shown"; }
 echo "ok: a release whose manager doesn't start is replaced by the last good one, and isn't installed again"
+
+step "a factory reset: back to setup mode with the data kept, then with it erased"
+# The unit is a hub and a target with a pool, folders, sources and backups (task 0018).
+reset_page() { out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar -H 'Origin: https://$id.local' $1 https://$id.local/settings/reset"; }
+grep -q "Nothing was reset" <<<"$(reset_page "-d key_suffix=0000 -d confirm=yes")" || fail "a reset went ahead with the wrong key characters"
+grep -q "The unit is resetting" <<<"$(reset_page "-d key_suffix=$suffix -d confirm=yes")" || fail "couldn't start a factory reset"
+reset_done() { # wait for the reset unit to finish and the manager to answer
+  for _ in $(seq 90); do
+    if ! grep -qE '^(active|activating)$' <<<"$(out 'systemctl is-active squirrel-factory-reset')" &&
+      grep -q '"version"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')"; then return 0; fi
+    sleep 1
+  done
+  out 'journalctl -u squirrel-factory-reset -n 30'; fail "the factory reset didn't finish"
+}
+reset_done
+in_unit 'grep -q "\"sync_hub\": false" /var/lib/squirrel/manager/config.json' || fail "the configuration wasn't reset"
+in_unit '! grep -q admin.password_hash /var/lib/squirrel/manager/secrets.json 2>/dev/null' || fail "the admin password survived"
+for _ in $(seq 30); do grep -q "Setup code" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 https://$id.local/login")" && break; sleep 1; done
+grep -q "Setup code" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 https://$id.local/login")" || fail "the login doesn't ask for the setup code"
+grep -qx "doc 1" <<<"$(out 'cat /srv/squirrel/data/sync/Docs/doc1.txt')" || fail "the data wasn't kept"
+in_unit 'test -s /var/lib/squirrel/identity/bundle.json && test -s /var/lib/squirrel/identity/storage.json' || fail "the identity or the pool went"
+if grep -qx active <<<"$(out 'systemctl is-active squirrel-syncthing')"; then fail "Syncthing still runs after the reset"; fi
+# Set up again with the setup code, then reset and erase the drives.
+in_unit 'rm -f /tmp/jar'
+grep -q "^303" <<<"$(via "-d secret=$code https://$id.local/login")" || fail "the setup code didn't log in after the reset"
+grep -qE "^(200|303)" <<<"$(via "-d password=correct+horse+battery+staple -d again=correct+horse+battery+staple https://$id.local/settings/password")" \
+  || fail "couldn't set the admin password after the reset"
+# shellcheck disable=SC2016 # expands inside the unit
+members="$(out 'for u in $(sed -n "s/.*\"uuid\": \"\([^\"]*\)\".*/\1/p" /var/lib/squirrel/identity/storage.json); do blkid --uuid "$u"; done')"
+[ -n "$members" ] || fail "no pool drives found"
+grep -q "Nothing was reset" <<<"$(reset_page "-d key_suffix=$suffix -d confirm=yes -d data=erase")" || fail "erasing went ahead without its own yes"
+grep -q "The unit is resetting" <<<"$(reset_page "-d key_suffix=$suffix -d confirm=yes -d data=erase -d erase=yes")" || fail "couldn't start a reset that erases"
+reset_done
+in_unit 'test ! -e /var/lib/squirrel/identity/storage.json' || fail "the pool's record survived erasing"
+for d in $members; do
+  if in_unit "cryptsetup isLuks $d"; then fail "$d still has its encryption header"; fi
+done
+if in_unit 'ls /dev/mapper | grep -q squirrel'; then fail "a pool volume is still open"; fi
+echo "ok: a factory reset returns the unit to setup mode, keeping its identity and data, or erasing the drives when asked"
 
 step "a repository signed by a stranger"
 export GNUPGHOME="$tmp/stranger"; mkdir -m 700 "$GNUPGHOME"

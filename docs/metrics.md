@@ -57,6 +57,8 @@ Timestamps are Unix seconds; 0 means "never". Labels are given in braces.
 | `squirrel_storage_mirror{degraded}` | gauge | 1 when the pool is a mirror; `degraded="true"` while it runs on one drive. |
 | `squirrel_storage_mirror_synced_ratio` | gauge | How much of the mirror's copy is up to date (1 when whole). Only for a mirror. |
 | `squirrel_storage_replacing` | gauge | 1 while a drive is being replaced. |
+| `squirrel_storage_growth_bytes_per_day` | gauge | How fast the data volume has filled over the last 30 days (negative when it shrank). Appears once there are a few days of history. |
+| `squirrel_storage_full_timestamp_seconds` | gauge | Roughly when the data volume fills at that rate, as a Unix time. Absent when it isn't filling, or won't for ten years. |
 
 ### Updates
 
@@ -91,5 +93,6 @@ Timestamps are Unix seconds; 0 means "never". Labels are given in braces.
 - No complete backup in two days: `time() - squirrel_backup_last_success_timestamp_seconds > 2 * 86400`.
 - A drive missing: `squirrel_storage_drive_present == 0`.
 - Nearly full: `squirrel_storage_free_bytes / squirrel_storage_size_bytes < 0.1`.
+- Full within a month: `squirrel_storage_full_timestamp_seconds - time() < 30 * 86400`.
 
 Still to come (task 0064): SMART health, Syncthing's folder and device states, and time-to-full.

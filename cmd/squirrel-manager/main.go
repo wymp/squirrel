@@ -31,12 +31,14 @@ import (
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
+	"github.com/wymp/squirrel/internal/restore"
 	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 	"github.com/wymp/squirrel/internal/version"
 	"github.com/wymp/squirrel/internal/web"
 )
@@ -44,6 +46,9 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		os.Exit(runBackup(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		os.Exit(runRestore(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "maintain" {
 		os.Exit(runMaintain(os.Args[2:]))
@@ -124,14 +129,19 @@ func main() {
 	tunnels := tunnel.NewServer(hostKey, log)
 	relays := &relay.Reconciler{Config: store.Get, Secrets: secrets, Server: tunnels, LocalAddr: target.Listen, Log: log}
 	storageRec := &storage.Reconciler{Pool: drives}
+	usageRec := &usage.Reconciler{
+		Storage:      drives.Status,
+		History:      &usage.History{Path: filepath.Join(filepath.Dir(*configFile), "usage.json")},
+		LocalBackups: func() bool { return store.Get().HasSelfSource() },
+	}
 	system := helper.System{Client: helperClient}
 	updatesRec := &updates.Reconciler{
 		Config: store.Get,
 		System: system,
 		// A restart mustn't cut these short.
 		Busy: func(ctx context.Context) string {
-			for unit, what := range map[string]string{"squirrel-backup.service": "a backup", "squirrel-maintenance.service": "maintenance"} {
-				if active, _, err := services.State(ctx, unit); err != nil || active {
+			for unit, what := range map[string]string{"squirrel-backup.service": "a backup", "squirrel-maintenance.service": "maintenance", restore.Unit: "a restore"} {
+				if running, err := services.Running(ctx, unit); err != nil || running {
 					return what
 				}
 			}
@@ -156,8 +166,10 @@ func main() {
 		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
 		Storage:      drives.Status,
 		Updates:      updatesRec.Status,
+		Usage:        usageRec.Latest,
 	}}
 	unitMetrics := metrics.Sources{
+		Usage:        usageRec.Latest,
 		Version:      version.Version,
 		Config:       store.Get,
 		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
@@ -192,6 +204,7 @@ func main() {
 			Validate: caddy.ExecValidator(*caddyBinary),
 		},
 		updatesRec,
+		usageRec,
 		// Last: it reports on the others.
 		alertsRec,
 	)
@@ -242,8 +255,18 @@ func main() {
 		Reboot:          system.Reboot,
 		SyncthingImport: system.ImportSyncthing,
 		Metrics:         unitMetrics.Write,
-		LocalURL:        "http://" + *listen,
-		RelayStatus:     relays.TargetConnected,
+		Usage:           usageRec.Latest,
+		FactoryReset:    system.FactoryReset,
+		Restore: &restore.Manager{
+			Job: backups.Job,
+			// Browsing takes no locks: nothing is left on a target, and a target's maintenance never holds it up.
+			Restic:     &restic.Runner{Binary: *resticBinary, CacheDir: filepath.Join(filepath.Dir(*configFile), "restic-cache"), NoLock: true},
+			Services:   services,
+			JobFile:    restore.JobFile,
+			StatusFile: restore.StatusFile,
+		},
+		LocalURL:    "http://" + *listen,
+		RelayStatus: relays.TargetConnected,
 		History: func(n int) ([]backup.Result, error) {
 			return backup.ReadHistory(*backupHistory, n)
 		},
@@ -313,6 +336,28 @@ func runBackup(args []string) int {
 	if failed > 0 {
 		return 1
 	}
+	return 0
+}
+
+// runRestore is squirrel-restore.service: it restores what the manager's job asks for, as Syncthing's user, and
+// reports in the status file the dashboard shows (task 0037).
+func runRestore(args []string) int {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	jobFile := fs.String("job", restore.JobFile, "the job the manager wrote")
+	status := fs.String("status", restore.StatusFile, "where the outcome goes")
+	resticBin := fs.String("restic", restic.Binary, "restic")
+	cache := fs.String("cache", filepath.Join(filepath.Dir(restore.StatusFile), "cache"), "restic's cache")
+	fs.Parse(args)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// The target's maintenance may hold the repository for a while; wait rather than fail.
+	r := &restic.Runner{Binary: *resticBin, CacheDir: *cache, RetryLock: time.Hour}
+	if err := restore.RunJob(ctx, r, *jobFile, *status); err != nil {
+		log.Error("restore", "err", err)
+		return 1
+	}
+	log.Info("restore finished")
 	return 0
 }
 

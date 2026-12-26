@@ -100,3 +100,22 @@ func IsHelperError(err error) bool {
 	var e *Error
 	return errors.As(err, &e)
 }
+
+// ResetArgs ask for a factory reset: the unit key's last characters, and whether the drives are erased too.
+type ResetArgs struct {
+	KeySuffix string `json:"key_suffix"`
+	Erase     bool   `json:"erase"`
+}
+
+// Validate implements argsPtr.
+func (a *ResetArgs) Validate() error {
+	if n := len(normalizeCode(a.KeySuffix)); n != KeySuffixLen {
+		return fmt.Errorf("enter the last %d characters of the unit key", KeySuffixLen)
+	}
+	return nil
+}
+
+// Redacted implements Redacter.
+func (a *ResetArgs) Redacted() any {
+	return map[string]any{"erase": a.Erase, "key_suffix": "[redacted]"}
+}

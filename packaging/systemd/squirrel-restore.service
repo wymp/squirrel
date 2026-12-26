@@ -1,0 +1,36 @@
+[Unit]
+Description=Squirrel: get files back from a backup (task 0037)
+Documentation=https://github.com/wymp/squirrel
+After=network-online.target squirrel-firstboot.service
+Wants=network-online.target
+Requires=squirrel-storage.service
+After=squirrel-storage.service
+RequiresMountsFor=/srv/squirrel/data
+# squirrel-manager writes the job and starts this service when the owner asks for a restore; the service deletes the
+# job (it holds a target's secrets) as soon as it has read it.
+ConditionPathExists=/var/lib/squirrel/restore-job/job.json
+
+[Service]
+Type=oneshot
+# As Syncthing's user, so restored files belong to Syncthing like everything else in a folder, and sync.
+User=squirrel-syncthing
+Group=squirrel-syncthing
+ExecStart=/usr/bin/squirrel-manager restore
+TimeoutStartSec=1d
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/squirrel/identity -/var/lib/squirrel/manager -/var/lib/squirrel/syncthing -/var/lib/squirrel/caddy
+ReadWritePaths=/srv/squirrel/data /var/lib/squirrel/restore /var/lib/squirrel/restore-job
+UMask=0027

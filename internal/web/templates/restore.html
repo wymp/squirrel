@@ -1,0 +1,117 @@
+{{define "content"}}
+<h1>Get files back</h1>
+{{with .Restore}}
+{{with .Status}}
+<section class="card">
+  <h2>{{if eq .State "done"}}Restored{{else if eq .State "failed"}}The restore didn't finish{{else}}Restoring…{{end}}</h2>
+  <p class="state{{if eq .State "failed"}} bad{{end}}">
+    {{if .Paths}}{{range $i, $p := .Paths}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}All of {{.SetName}}{{end}}
+    from {{.SetName}} as it was {{date .SnapshotAt}}, at {{.Dest}},
+    {{if .Overwrite}}over the files in {{.SetName}}{{else if .Target}}into <strong>{{.SetName}}/{{base .Target}}</strong>{{else}}into a new folder in {{.SetName}}{{end}}.
+  </p>
+  {{if eq .State "done"}}<p>{{.Files}} file{{if ne .Files 1}}s{{end}} and folders ({{size .Bytes}}) restored{{if .Skipped}}, {{.Skipped}} already as they were{{end}}, {{date .End}}.{{if not .Overwrite}} The folder syncs to your devices; delete it once you have what you need.{{end}}</p>
+  {{else if eq .State "failed"}}<p class="error">{{.Err}}</p>
+  {{else}}<p class="hint">Started {{date .Start}}. Reload this page to see when it's done.</p>{{end}}
+</section>
+{{end}}
+{{if .Err}}<p class="error">{{.Err}}</p>{{end}}
+
+{{if gt (len .Dests) 1}}
+<nav class="sub" aria-label="Targets">
+  {{$cur := .Dest}}
+  {{range .Dests}}<a href="{{restoreURL .ID "" "" ""}}"{{if and $cur (eq $cur.ID .ID)}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}
+</nav>
+{{end}}
+
+{{if not .Dests}}
+<section class="card"><p>There's no backup target yet: <a href="/backups">add one</a>, and once a backup has run, its files can come
+back from here.</p></section>
+{{else if not .Dest}}
+<section class="card">
+  <h2>Which target?</h2>
+  <p>Every target has the same backups, as of its last run. This unit's own is quickest.</p>
+  <ul>{{range .Dests}}<li><a href="{{restoreURL .ID "" "" ""}}">{{.Name}}</a></li>{{end}}</ul>
+</section>
+{{else if .Found}}
+{{$dest := .Dest.ID}}{{$snap := .Found.Snapshot.ID}}
+<section class="card">
+  <h2>{{.Found.Set.Name}}, as it was {{date .Found.Snapshot.Time}}</h2>
+  <p class="hint">At {{.Dest.Name}}. <a href="{{restoreURL $dest .Found.Set.ID "" ""}}">Another date</a></p>
+  <nav class="crumbs" aria-label="Folder">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</nav>
+  <form method="post" action="/backups/restore">
+    <input type="hidden" name="dest" value="{{$dest}}">
+    <input type="hidden" name="snap" value="{{$snap}}">
+    <input type="hidden" name="at" value="{{.Rel}}">
+    {{if .Nodes}}
+    <table>
+      <thead><tr><th></th><th>Name</th><th>Size</th><th>Changed</th><th></th></tr></thead>
+      <tbody>
+      {{range .Nodes}}
+        <tr>
+          <td>{{if or .IsDir (eq .Type "file")}}<input type="checkbox" class="inline" name="path" value="{{.Rel}}" aria-label="Choose {{.Name}}">{{end}}</td>
+          <td>{{if .URL}}<a href="{{.URL}}">{{.Name}}/</a>{{else}}{{.Name}}{{end}}</td>
+          <td>{{if not .IsDir}}{{size .Size}}{{end}}</td>
+          <td>{{date .MTime}}</td>
+          <td>{{if or .IsDir (eq .Type "file")}}<a href="{{.Download}}">Download{{if .IsDir}} (zip){{end}}</a>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p>This folder was empty.</p>
+    {{end}}
+    <fieldset class="choices">
+      <legend>Restore to</legend>
+      <label><input type="radio" name="mode" value="beside" checked>
+        <span>A new folder, <strong>{{.Found.Set.Name}}/{{.Folder}}</strong>. Nothing there now changes, and the folder
+        syncs to your devices.</span></label>
+      <label><input type="radio" name="mode" value="over">
+        <span>Where they were, <strong>replacing the files there now</strong> with these versions, on your devices too.
+        Files added since stay.</span></label>
+    </fieldset>
+    <label><input type="checkbox" name="confirm" value="yes" class="inline"> Yes, replace the files there now (only
+    needed for the second choice)</label>
+    <div class="row">
+      {{if .Nodes}}<button type="submit">Restore the chosen ones</button>{{end}}
+      <button type="submit" name="all" value="1" class="secondary-plain">Restore all of {{if eq .Rel "/"}}{{.Found.Set.Name}}{{else}}this folder{{end}}</button>
+    </div>
+  </form>
+  <p><a href="{{downloadURL $dest $snap .Rel}}">Download all of {{if eq .Rel "/"}}{{.Found.Set.Name}}{{else}}this folder{{end}} as a zip</a></p>
+</section>
+{{else if .Set}}
+<section class="card">
+  <h2>{{.Set.Name}}</h2>
+  <p class="hint">Backed up from <code>{{.Set.Path}}</code>, at {{.Dest.Name}}. <a href="{{restoreURL .Dest.ID "" "" ""}}">All sets</a></p>
+  {{$dest := .Dest.ID}}
+  <table>
+    <thead><tr><th>As it was</th><th>Files</th><th>Size</th></tr></thead>
+    <tbody>
+    {{range .Set.Snapshots}}
+      <tr><td><a href="{{restoreURL $dest "" .ID ""}}">{{date .Time}}</a></td>
+        <td>{{with .Summary}}{{.TotalFilesProcessed}}{{end}}</td><td>{{with .Summary}}{{size .TotalBytesProcessed}}{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{else}}
+<section class="card">
+  <h2>Backups at {{.Dest.Name}}</h2>
+  {{if .Sets}}
+  {{$dest := .Dest.ID}}
+  <table>
+    <thead><tr><th>Set</th><th>Latest</th><th>Backups</th></tr></thead>
+    <tbody>
+    {{range .Sets}}
+      <tr><td>{{.Name}}</td><td><a href="{{restoreURL $dest "" .Latest.ID ""}}">{{date .Latest.Time}}</a></td>
+        <td><a href="{{restoreURL $dest .ID "" ""}}">{{len .Snapshots}} date{{if ne (len .Snapshots) 1}}s{{end}}</a></td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>No backups there yet.</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Back</a></p>{{end}}
+{{end}}

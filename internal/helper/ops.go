@@ -115,6 +115,14 @@ func Ops(env *Env) []Op {
 			_, err := env.Run.Run(ctx, Systemctl, "reboot", "--message=squirrel: "+a.Reason)
 			return nil, err
 		}),
+		// A factory reset (task 0018), proved with the unit key's last characters like erasing a drive: it runs in a
+		// transient unit, since it stops the manager that asked for it.
+		Define("system.factory-reset", true, func(ctx context.Context, a *ResetArgs) (any, error) {
+			if _, _, err := checkKeySuffix(env, a.KeySuffix); err != nil {
+				return nil, err
+			}
+			return nil, startReset(ctx, env.Run, a.Erase)
+		}),
 		Define("boot.remove-card-files", true, func(context.Context, *NoArgs) (any, error) {
 			return nil, provision.RemoveOwnerFiles(env.BootDir)
 		}),

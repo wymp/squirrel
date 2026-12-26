@@ -18,6 +18,7 @@ import (
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 )
 
 // Thresholds.
@@ -28,6 +29,9 @@ const (
 	Stale = 3 * 24 * time.Hour
 	// Grace for conditions that come and go: a reconciler failing, the target failing to reach a repository.
 	Grace = time.Hour
+	// FullPercent and FullDays: the data volume is nearly full, or fills within this many days.
+	FullPercent = 90
+	FullDays    = 30
 	// UpdatesStale: no successful check for updates for this long.
 	UpdatesStale = 7 * 24 * time.Hour
 )
@@ -42,6 +46,7 @@ type Sources struct {
 	Results      func() (map[string]reconcile.Result, int)
 	Storage      func(ctx context.Context) (*storage.Status, error)
 	Updates      func() *updates.Status
+	Usage        func() *usage.Estimate
 	Now          func() time.Time
 }
 
@@ -160,6 +165,22 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 			} else {
 				add(notify.Alert{Key: "storage", Title: "Data drive offline", Message: capitalize(st.Problem) +
 					". Syncthing, backups and the backup target are stopped until it's back.", Grace: time.Minute})
+			}
+		}
+	}
+
+	// Space (task 0024): nearly full, or filling within a month at the recent rate.
+	if s.Usage != nil {
+		if e := s.Usage(); e != nil {
+			switch {
+			case e.Percent() >= FullPercent:
+				add(notify.Alert{Key: "storage:space", Title: "The data drive is nearly full", Message: fmt.Sprintf(
+					"%.0f%% of the data volume is used; %s is left. Add a drive for space, or delete what isn't needed.",
+					e.Percent(), usage.Human(e.Free)), Grace: Grace})
+			case !e.Full.IsZero() && e.DaysLeft() < FullDays:
+				add(notify.Alert{Key: "storage:space", Title: "The data drive will be full soon", Message: fmt.Sprintf(
+					"At the rate it has grown lately (%s a day), the data volume fills in about %s, around %s. Add a drive for space soon.",
+					usage.Human(int64(e.Rate)), usage.Days(e.DaysLeft()), e.Full.Local().Format("2 January")), Grace: Grace})
 			}
 		}
 	}

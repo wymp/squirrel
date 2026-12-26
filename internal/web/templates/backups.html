@@ -15,6 +15,7 @@
   </form>
   {{if or .Doc.Backups.Destinations .Target}}
   <form method="post" action="/backups/now"><button type="submit">Back up now</button></form>
+  <p><a href="/backups/restore">Get files back</a> from a backup.</p>
   {{end}}
 </section>
 <section class="card">

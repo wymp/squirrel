@@ -43,6 +43,12 @@
   losing anything.{{end}}{{end}}{{end}}
   {{with .Pool.Replacing}}A drive is being replaced{{if and (ne $.Pool.Mode "mirror") $.Pool.Moved}}: {{printf "%.0f" $.Pool.Moved}}% of its data
   has moved{{end}}. Keep both drives connected until it's done.{{end}}</p>
+  {{if and .Pool.Mounted .Usage}}{{with .Usage}}<p>{{printf "%.0f" .Percent}}% used.
+  {{if not .HasRate}}An estimate of when it fills comes after a few days.
+  {{else if not .Full.IsZero}}At the rate it has grown lately, {{size .PerDay}} a day, it fills in about {{days .DaysLeft}}, around {{.Full.Local.Format "January 2006"}}.
+  {{else if gt .PerDay 1048576}}It grows {{size .PerDay}} a day: not full for years.
+  {{else}}It isn't growing.{{end}}
+  {{if $.Hub}}Room for about {{size .RoomForFiles}} more files{{if gt .Factor 1.0}}, counting the backups this unit keeps of them{{end}}.{{end}}</p>{{end}}{{end}}
   <table>
     <tbody>
     {{range .Pool.Drives}}

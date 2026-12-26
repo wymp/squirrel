@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -93,4 +95,121 @@ func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
 	var f []Folder
 	err := c.Get(ctx, "/rest/config/folders", &f)
 	return f, err
+}
+
+// Summary is Syncthing's state at a glance, for the dashboard (task 0028).
+type Summary struct {
+	DeviceID string
+	Devices  []DeviceState // the other devices, by name
+	Folders  []FolderState // by label
+}
+
+// DeviceState is another device and whether it's connected.
+type DeviceState struct {
+	ID, Name          string
+	Connected, Paused bool
+	LastSeen          time.Time // zero if never
+}
+
+// FolderState is a folder and how in step this unit is with it.
+type FolderState struct {
+	ID, Label, Path        string
+	Paused                 bool
+	State                  string // idle, scanning, syncing, error, ...
+	GlobalFiles, NeedFiles int64
+	GlobalBytes, NeedBytes int64
+	Errors                 int
+	Devices                int // the other devices it's shared with
+}
+
+// Name is the folder's label, or its ID.
+func (f FolderState) Name() string {
+	if f.Label != "" {
+		return f.Label
+	}
+	return f.ID
+}
+
+// Summary reads the devices, their connections, the folders and each folder's state.
+func (c *Client) Summary(ctx context.Context) (*Summary, error) {
+	s := &Summary{}
+	var err error
+	if s.DeviceID, err = c.DeviceID(ctx); err != nil {
+		return nil, err
+	}
+	var devices []struct {
+		ID     string `json:"deviceID"`
+		Name   string `json:"name"`
+		Paused bool   `json:"paused"`
+	}
+	if err := c.Get(ctx, "/rest/config/devices", &devices); err != nil {
+		return nil, err
+	}
+	var conns struct {
+		Connections map[string]struct {
+			Connected bool `json:"connected"`
+		} `json:"connections"`
+	}
+	if err := c.Get(ctx, "/rest/system/connections", &conns); err != nil {
+		return nil, err
+	}
+	var stats map[string]struct {
+		LastSeen time.Time `json:"lastSeen"`
+	}
+	_ = c.Get(ctx, "/rest/stats/device", &stats) // only for "last seen"
+	for _, d := range devices {
+		if d.ID == s.DeviceID {
+			continue
+		}
+		ds := DeviceState{ID: d.ID, Name: d.Name, Paused: d.Paused, Connected: conns.Connections[d.ID].Connected}
+		if ds.Name == "" {
+			ds.Name = d.ID[:min(7, len(d.ID))]
+		}
+		// Syncthing reports a device never seen as seen at the epoch.
+		if t := stats[d.ID].LastSeen; t.Year() > 1970 {
+			ds.LastSeen = t
+		}
+		s.Devices = append(s.Devices, ds)
+	}
+	sort.Slice(s.Devices, func(i, j int) bool { return strings.ToLower(s.Devices[i].Name) < strings.ToLower(s.Devices[j].Name) })
+	var folders []struct {
+		ID      string `json:"id"`
+		Label   string `json:"label"`
+		Path    string `json:"path"`
+		Paused  bool   `json:"paused"`
+		Devices []struct {
+			ID string `json:"deviceID"`
+		} `json:"devices"`
+	}
+	if err := c.Get(ctx, "/rest/config/folders", &folders); err != nil {
+		return nil, err
+	}
+	for _, f := range folders {
+		fs := FolderState{ID: f.ID, Label: f.Label, Path: f.Path, Paused: f.Paused}
+		for _, d := range f.Devices {
+			if d.ID != s.DeviceID {
+				fs.Devices++
+			}
+		}
+		var st struct {
+			State       string `json:"state"`
+			GlobalFiles int64  `json:"globalFiles"`
+			GlobalBytes int64  `json:"globalBytes"`
+			NeedFiles   int64  `json:"needFiles"`
+			NeedBytes   int64  `json:"needBytes"`
+			Errors      int    `json:"errors"`
+			PullErrors  int    `json:"pullErrors"`
+		}
+		if err := c.Get(ctx, "/rest/db/status?folder="+url.QueryEscape(f.ID), &st); err == nil {
+			fs.State, fs.GlobalFiles, fs.GlobalBytes, fs.NeedFiles, fs.NeedBytes = st.State, st.GlobalFiles, st.GlobalBytes, st.NeedFiles, st.NeedBytes
+			fs.Errors = st.Errors + st.PullErrors
+		} else {
+			fs.State = "unknown"
+		}
+		s.Folders = append(s.Folders, fs)
+	}
+	sort.Slice(s.Folders, func(i, j int) bool {
+		return strings.ToLower(s.Folders[i].Name()) < strings.ToLower(s.Folders[j].Name())
+	})
+	return s, nil
 }

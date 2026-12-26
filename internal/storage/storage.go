@@ -721,6 +721,41 @@ func (p *Pool) Stop(ctx context.Context) error {
 	return first
 }
 
+// Erase destroys the pool, for a factory reset that erases the data (task 0018): the volume comes down, each drive's
+// encryption header is destroyed, which makes what's on it unreadable at once, and the drive is wiped; then the pool's
+// record goes. A drive that isn't connected can't be erased: it reports which, and its data stays readable with the
+// unit key.
+func (p *Pool) Erase(ctx context.Context) error {
+	st, err := p.LoadState()
+	if err != nil || st == nil {
+		return err
+	}
+	if err := p.Stop(ctx); err != nil {
+		return fmt.Errorf("storage: taking the volume down: %w", err)
+	}
+	var missing []string
+	for _, m := range st.Drives {
+		dev, err := p.findDrive(ctx, m.UUID, time.Time{})
+		if err != nil {
+			missing = append(missing, m.Describe())
+			continue
+		}
+		if _, err := p.Run.Run(ctx, Cryptsetup, "erase", "--batch-mode", dev); err != nil {
+			return err
+		}
+		if _, err := p.Run.Run(ctx, Wipefs, "--all", "--", dev); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(filepath.Join(p.StateDir, StateFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("storage: not connected, so not erased: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // Start brings the volume up again (squirrel-storage.service), once its drives are back.
 func (p *Pool) Start(ctx context.Context) error {
 	_, err := p.Run.Run(ctx, Systemctl, "start", Service)

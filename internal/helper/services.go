@@ -22,6 +22,20 @@ func (s Services) State(ctx context.Context, unit string) (active, enabled bool,
 	return st.State == "active", st.Enabled, nil
 }
 
+// Running reports whether unit is running, which for a oneshot (a backup run, a restore) is "activating" until it
+// finishes.
+func (s Services) Running(ctx context.Context, unit string) (bool, error) {
+	var st ServiceStatus
+	if err := s.Client.Call(ctx, "service.status", ServiceArgs{Unit: unit}, &st); err != nil {
+		return false, err
+	}
+	switch st.State {
+	case "active", "activating", "deactivating", "reloading", "refreshing":
+		return true, nil
+	}
+	return false, nil
+}
+
 // SetEnabled starts and enables unit, or stops and disables it.
 func (s Services) SetEnabled(ctx context.Context, unit string, enabled bool) error {
 	op := "service.disable"
@@ -137,4 +151,10 @@ func (s System) ImportSyncthing(ctx context.Context, cert, key, config string) (
 // Reboot restarts the unit, saying why.
 func (s System) Reboot(ctx context.Context, reason string) error {
 	return s.Client.Call(ctx, "system.reboot", RebootArgs{Reason: reason}, nil)
+}
+
+// FactoryReset resets the unit to setup mode, erasing its drives too if erase is set (task 0018). It returns once the
+// reset has started; the manager is stopped and started again in it.
+func (s System) FactoryReset(ctx context.Context, keySuffix string, erase bool) error {
+	return s.Client.Call(ctx, "system.factory-reset", ResetArgs{KeySuffix: keySuffix, Erase: erase}, nil)
 }

@@ -376,3 +376,44 @@ func TestRealSyncthing(t *testing.T) {
 		t.Errorf("unauthenticated request: %s", resp.Status)
 	}
 }
+
+func TestSummary(t *testing.T) {
+	me, laptop, phone := "MEMEMEM-1", "LAPTOPX-2", "PHONEXX-3"
+	api := http.NewServeMux()
+	reply := func(path, body string) {
+		api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-API-Key") != "k" {
+				http.Error(w, "no", http.StatusForbidden)
+				return
+			}
+			w.Write([]byte(body))
+		})
+	}
+	reply("/rest/system/status", `{"myID":"`+me+`"}`)
+	reply("/rest/config/devices", `[{"deviceID":"`+me+`","name":"hub"},{"deviceID":"`+phone+`","name":"phone"},{"deviceID":"`+laptop+`","name":"Laptop"}]`)
+	reply("/rest/system/connections", `{"connections":{"`+laptop+`":{"connected":true},"`+phone+`":{"connected":false}}}`)
+	reply("/rest/stats/device", `{"`+laptop+`":{"lastSeen":"2026-12-26T10:00:00Z"},"`+phone+`":{"lastSeen":"1970-01-01T00:00:00Z"}}`)
+	reply("/rest/config/folders", `[{"id":"pics","label":"Pictures","devices":[{"deviceID":"`+me+`"},{"deviceID":"`+phone+`"}]},{"id":"docs","label":"","devices":[{"deviceID":"`+me+`"},{"deviceID":"`+laptop+`"},{"deviceID":"`+phone+`"}]}]`)
+	api.HandleFunc("/rest/db/status", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("folder") {
+		case "pics":
+			w.Write([]byte(`{"state":"syncing","globalFiles":10,"globalBytes":1000,"needFiles":2,"needBytes":200,"pullErrors":1}`))
+		default:
+			http.Error(w, "no", http.StatusInternalServerError)
+		}
+	})
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	s, err := (&Client{URL: srv.URL, APIKey: "k"}).Summary(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.DeviceID != me || len(s.Devices) != 2 || s.Devices[0].Name != "Laptop" || !s.Devices[0].Connected || s.Devices[0].LastSeen.IsZero() ||
+		s.Devices[1].Connected || !s.Devices[1].LastSeen.IsZero() {
+		t.Errorf("devices: %+v", s.Devices)
+	}
+	if len(s.Folders) != 2 || s.Folders[0].Name() != "docs" || s.Folders[0].State != "unknown" || s.Folders[0].Devices != 2 ||
+		s.Folders[1].Name() != "Pictures" || s.Folders[1].NeedBytes != 200 || s.Folders[1].Errors != 1 || s.Folders[1].Devices != 1 {
+		t.Errorf("folders: %+v", s.Folders)
+	}
+}

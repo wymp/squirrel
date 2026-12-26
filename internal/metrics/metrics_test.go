@@ -18,6 +18,7 @@ import (
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 )
 
 func TestWrite(t *testing.T) {
@@ -58,6 +59,9 @@ func TestWrite(t *testing.T) {
 		Alerts: func(context.Context) []notify.Alert {
 			return []notify.Alert{{Key: "backup:docs:gma"}, {Key: "backup:pics:gma"}, {Key: "storage"}}
 		},
+		Usage: func() *usage.Estimate {
+			return &usage.Estimate{HasRate: true, Rate: 2e9, Full: t0.Add(250 * 24 * time.Hour)}
+		},
 		ProcDir: dir, ThermalFile: filepath.Join(dir, "temp"),
 	}
 	var buf bytes.Buffer
@@ -76,6 +80,8 @@ func TestWrite(t *testing.T) {
 		`squirrel_reconciler_failing{reconciler="storage"} 1`,
 		`squirrel_problems{kind="backup"} 2`,
 		`squirrel_storage_free_bytes 5e+11`,
+		"squirrel_storage_growth_bytes_per_day 2e+09",
+		"squirrel_storage_full_timestamp_seconds 1.8198522e+09",
 		`squirrel_storage_drive_present{drive="Disk \"A\"",uuid="u1"} 1`,
 		`squirrel_storage_drive_present{drive="B",uuid="u2"} 0`,
 		`squirrel_storage_mirror{degraded="false"} 1`,

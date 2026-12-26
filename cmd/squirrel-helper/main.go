@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -47,6 +48,10 @@ Usage:
         Check that the installed squirrel release works (squirrel-rollback.timer): the manager answers and no
         reconciler newly fails. One that still doesn't after the grace period is replaced by the last good release,
         and pinned so it isn't installed again.
+  squirrel-helper factory-reset [--erase]
+        Reset the unit to setup mode (run by the system.factory-reset operation, in a transient unit): stop squirrel's
+        services, remove their configuration and state, and start the manager again. The unit's identity and the data
+        on its drives stay; --erase destroys the drives' encryption headers and wipes them too.
   squirrel-helper call OP [ARGS-JSON]
         Send one request to the running helper and print the result (for maintainers and tests).
   squirrel-helper version
@@ -156,6 +161,17 @@ func run(args []string) error {
 			fmt.Println("rollback:", msg)
 		}
 		return err
+	case "factory-reset":
+		fs := flag.NewFlagSet("factory-reset", flag.ContinueOnError)
+		erase := fs.Bool("erase", false, "erase the drives too")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if err := helper.FactoryReset(context.Background(), helper.ExecRunner{}, pool(), filepath.Dir(identityDir), *erase); err != nil {
+			return err
+		}
+		fmt.Println("factory reset: done; the unit is in setup mode")
+		return nil
 	case "call":
 		if len(args) < 2 || len(args) > 3 {
 			return errors.New("usage: squirrel-helper call OP [ARGS-JSON]")

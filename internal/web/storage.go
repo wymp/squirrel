@@ -31,6 +31,9 @@ func (s *Server) storageData(ctx context.Context, d *pageData) {
 		return
 	}
 	d.Pool = st
+	if s.Usage != nil {
+		d.Usage = s.Usage()
+	}
 	// Drives to prepare, or to add or replace with once the pool is up.
 	if !st.Prepared || st.Mounted {
 		if d.Drives, err = s.Storage.Drives(ctx); err != nil {

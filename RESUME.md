@@ -20,12 +20,13 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
 3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
    name.
-4. **No hardware needed, for the migration milestone, in rough order:** 0037 (restore), 0024 (storage
-   status and time-to-full), 0013 (hardening), 0018's factory reset, 0047's secret and unit-key rotation; then
-   check the "Not started" tasks of Phases 005-007 (0028, 0030, 0043) against what's built, since earlier work
-   covers some of them. Each privileged step adds a helper operation (0012).
+4. **No hardware needed, for the migration milestone, in rough order:** 0028 (the hub's overview: health, space,
+   Syncthing's devices and folders, backups per set and target, updates; started: `metrics.ReadHealth` and
+   `syncthing.Client.Summary` are in, the page isn't), 0047's secret and unit-key rotation, then check the "Not
+   started" tasks of Phases 005-007 (0030, 0043) against what's built. 0013 (hardening) waits on the author's answer
+   below. Each privileged step adds a helper operation (0012).
 5. **On hardware later:** relaying (0041) behind a real router, with the Pi 3's throughput through the tunnel; the
-   wizard's network step (0016, with 0015); a real drive prepared and restarted (0020), SMART health, and the
+   wizard's network step (0016, with 0015); a real drive prepared and restarted (0020), SMART health (0024), and the
    cipher benchmark (0023).
 
 ## Notes
@@ -55,7 +56,18 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-None.
+To ask the author in one batch:
+
+1. **0013's firewall against S22's open system.** 0013 predates S22: a default-deny firewall would block services an
+   owner installs on their Pi, while squirrel's own services already listen only on localhost except Caddy (80,
+   443), Syncthing (22000, 21027) and mDNS. Options: no default-deny, only squirrel's own ports managed (recommended);
+   default-deny with an owner allow-list in the dashboard; default-deny only on units set up from squirrel's image.
+2. **SSH.** 0013 says off by default, but on stock Raspberry Pi OS the owner turned it on in Imager on purpose.
+   Leave it as the owner set it (recommended), or turn password logins off and keep keys.
+3. **O6 (0018): a lost card and a forgotten password.** The setup code covers a forgotten password while the card
+   exists. Without the card: a file on the SD card's boot partition (readable from any computer; physical access to
+   the SD card is already full control) that resets the admin password at the next boot (recommended), a USB key
+   holding a token, or nothing (reflash).
 
 Answered 2026-12-26: shortening a set's retention needs no owner confirmation on the target; the 14-day floor is
 enough (task 0042, recorded in S04's history).

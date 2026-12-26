@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -28,11 +29,13 @@ import (
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
+	"github.com/wymp/squirrel/internal/restore"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
 	"github.com/wymp/squirrel/internal/updates"
+	"github.com/wymp/squirrel/internal/usage"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -95,6 +98,12 @@ type Server struct {
 	Metrics MetricsWriter
 	// SyncthingImport makes an existing Syncthing's identity, devices and folders this unit's (task 0049).
 	SyncthingImport func(ctx context.Context, cert, key, config string) (*syncthing.ImportResult, error)
+	// FactoryReset resets the unit to setup mode, through the helper (task 0018); nil turns it off.
+	FactoryReset func(ctx context.Context, keySuffix string, erase bool) error
+	// Usage is the data volume's space and time-to-full estimate (task 0024); nil without one.
+	Usage func() *usage.Estimate
+	// Restore browses the hub's backups and gets files back from them (task 0037); nil on units without backups.
+	Restore *restore.Manager
 }
 
 // timeNow is the clock, for tests.
@@ -136,6 +145,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /backups/pairing", s.requireLogin(http.HandlerFunc(s.startPairing)))
 	mux.Handle("POST /backups/pairing/cancel", s.requireLogin(http.HandlerFunc(s.cancelPairing)))
 	mux.Handle("POST /backups/pair", s.requireLogin(http.HandlerFunc(s.pairWithHub)))
+	mux.Handle("GET /backups/restore", s.requireLogin(http.HandlerFunc(s.restorePage)))
+	mux.Handle("POST /backups/restore", s.requireLogin(http.HandlerFunc(s.startRestore)))
+	mux.Handle("GET /backups/restore/download", s.requireLogin(http.HandlerFunc(s.restoreDownload)))
 	if s.Tunnel != nil {
 		// A relayed target's tunnel, and the relay to it; neither uses the dashboard's login (SSH keys, and the
 		// target's rest-server accounts).
@@ -168,6 +180,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /settings/recovery/saved", s.requireLogin(http.HandlerFunc(s.recoverySaved)))
 	mux.Handle("POST /settings/metrics", s.requireLogin(http.HandlerFunc(s.metricsToken)))
 	mux.Handle("POST /settings/notifications/test", s.requireLogin(http.HandlerFunc(s.testNotifications)))
+	mux.Handle("GET /settings/reset", s.requireLogin(http.HandlerFunc(s.resetPage)))
+	mux.Handle("POST /settings/reset", s.requireLogin(http.HandlerFunc(s.factoryReset)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
 	mux.Handle("POST /settings/password", s.requireLogin(http.HandlerFunc(s.changePassword)))
 	return s.secure(mux), nil
@@ -175,12 +189,17 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
-			"since":  func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
-			"policy": describePolicy,
-			"size":   humanSize,
-			"local":  func(t time.Time) string { return t.Local().Format("Jan 2 15:04") },
+			"since":       func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
+			"policy":      describePolicy,
+			"size":        humanSize,
+			"local":       func(t time.Time) string { return t.Local().Format("Jan 2 15:04") },
+			"date":        func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
+			"base":        path.Base,
+			"days":        usage.Days,
+			"restoreURL":  restoreURL,
+			"downloadURL": downloadURL,
 		}).ParseFS(templateFS, "templates/layout.html", "templates/forms.html", "templates/"+page+".html")
 		if err != nil {
 			return fmt.Errorf("web: %s: %w", page, err)
@@ -399,6 +418,9 @@ type pageData struct {
 	KitCurrent   bool
 	Now          time.Time
 	MetricsURL   string
+	Restore      *restoreData
+	Usage        *usage.Estimate
+	ResetStarted bool
 	// Storage.
 	Pool       *storage.Status
 	Drives     []storage.Drive

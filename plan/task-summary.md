@@ -58,7 +58,7 @@ Top-level tasks only, in rough execution order. Check a box when the task's stat
 * [ ] [0034 - Backup safety guards](<./Phase 006/tasks/0034/task.md>)
 * [ ] [0035 - Backup scheduler and runner](<./Phase 006/tasks/0035/task.md>)
 * [ ] [0036 - Hub and target on one unit](<./Phase 006/tasks/0036/task.md>)
-* [ ] [0037 - Restore](<./Phase 006/tasks/0037/task.md>)
+* [x] [0037 - Restore](<./Phase 006/tasks/0037/task.md>)
 * [ ] [0038 - Copies to a removable drive](<./Phase 006/tasks/0038/task.md>)
 * [ ] [0063 - Offline copy from any computer](<./Phase 006/tasks/0063/task.md>)
 

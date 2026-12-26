@@ -483,3 +483,36 @@ func TestDegradedMirror(t *testing.T) {
 		t.Errorf("linear: %v", err)
 	}
 }
+
+func TestErase(t *testing.T) {
+	f := &fakeRun{answer: func(cmd string) (string, error) {
+		switch cmd {
+		case Blkid + " --uuid uu-1":
+			return "/dev/sdb\n", nil
+		case Blkid + " --uuid uu-2":
+			return "", errors.New("no such drive")
+		}
+		return "", nil
+	}}
+	p := pooled(t, f, ModeMirror)
+	st, _ := p.LoadState()
+	st.Drives = append(st.Drives, Member{UUID: "uu-2", Model: "Gone", Serial: "S9"})
+	p.saveState(st)
+	err := p.Erase(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not erased: Gone (S9)") {
+		t.Errorf("a missing drive: %v", err)
+	}
+	for _, want := range []string{Systemctl + " stop " + Service, LVM + " vgchange --activate n squirrel", Cryptsetup + " erase --batch-mode /dev/sdb", Wipefs + " --all -- /dev/sdb"} {
+		if !f.ran(want) {
+			t.Errorf("didn't run %s: %v", want, f.calls)
+		}
+	}
+	if st, _ := p.LoadState(); st != nil {
+		t.Errorf("the pool's record is still there: %+v", st)
+	}
+	// No pool: nothing to do.
+	f.calls = nil
+	if err := p.Erase(context.Background()); err != nil || len(f.calls) != 0 {
+		t.Errorf("no pool: %v %v", err, f.calls)
+	}
+}
