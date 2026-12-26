@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/auth"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/provision"
@@ -35,6 +36,8 @@ func main() {
 	helperSocket := flag.String("helper", helper.DefaultSocket, "squirrel-helper's socket")
 	sessionsFile := flag.String("sessions", "/var/lib/squirrel/manager/sessions.json", "the admin's login sessions")
 	syncthingEnv := flag.String("syncthing-env", "/var/lib/squirrel/manager/syncthing.env", "Syncthing's environment file (its API key), read by systemd")
+	caddyfile := flag.String("caddyfile", caddy.ConfigFile, "the Caddyfile Caddy reads")
+	caddyBinary := flag.String("caddy", caddy.Binary, "Caddy, to validate the Caddyfile before applying it")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -66,6 +69,14 @@ func main() {
 			EnvFile:  *syncthingEnv,
 			URL:      "http://" + syncthing.GUIAddress,
 			SyncDir:  syncthing.SyncDir,
+		},
+		// After Syncthing's, whose API key it uses.
+		&caddy.Reconciler{
+			Config:   store.Get,
+			Secrets:  secrets,
+			Services: services,
+			File:     *caddyfile,
+			Validate: caddy.ExecValidator(*caddyBinary),
 		},
 	)
 	store.Subscribe(func(*config.Document) { runner.Trigger() })

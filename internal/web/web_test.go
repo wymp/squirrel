@@ -255,6 +255,15 @@ func TestCrossSiteRequestsRefused(t *testing.T) {
 	if c := check("GET", "cross-site"); c != http.StatusOK {
 		t.Errorf("GET (the iframe's navigation) refused: %d", c)
 	}
+
+	// Logged out: a browser opening Syncthing's page goes to the login; the GUI's own requests get a 401.
+	w := tt.do(req{method: "GET", path: "/auth/check", headers: map[string]string{"X-Forwarded-Method": "GET", "Accept": "text/html,*/*"}})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+		t.Errorf("logged-out page: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := tt.do(req{method: "GET", path: "/auth/check", headers: map[string]string{"X-Forwarded-Method": "GET", "Accept": "application/json"}}); w.Code != http.StatusUnauthorized {
+		t.Errorf("logged-out API request: %d", w.Code)
+	}
 }
 
 func TestHeadersAndHealthz(t *testing.T) {

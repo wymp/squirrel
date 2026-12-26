@@ -18,11 +18,13 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
    memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
-3. **No hardware needed, in rough order:** Syncthing on the hub (0029: a reconciler, the `squirrel-syncthing`
-   service, its API key in `config.Secrets`), restic and the backup runner (0031, 0035), the backup-target capability
-   with rest-server (0039), the dashboard and admin login (0027), the setup wizard's UI (0016), storage with loop
-   devices in privileged containers (0020, 0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts).
-   Each privileged step adds a helper operation (0012).
+3. **Public HTTPS, live (0026):** test the public name end to end: a DuckDNS name on a non-standard external port,
+   and an own domain through CNAMEs (the author provided a test domain; details outside the repository). Then a
+   dashboard form for the public name and token.
+4. **No hardware needed, in rough order:** restic and the backup runner (0031, 0035), the backup-target capability
+   with rest-server (0039), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
+   0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper
+   operation (0012).
 
 ## Notes
 
@@ -39,7 +41,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 - **Spike credentials stay out of the repository**; `.gitignore` blocks env and key files as a backstop.
 - **Go toolchain:** if `go` isn't installed, `scripts/go` uses Docker's `golang:1.27` image. `make check`, `make deb`,
   `make deb-tools`, `make deb-keyring`; `test/apt-e2e.sh` installs and updates from a signed repository in
-  containers (also in CI). nfpm runs from Docker's `goreleaser/nfpm` image.
+  containers (also in CI; `SQUIRREL_E2E_KEEP=1` keeps the containers to look at). nfpm runs from Docker's
+  `goreleaser/nfpm` image. Tests against real tools: `SQUIRREL_SYNCTHING=<binary>` and `SQUIRREL_CADDY=<binary>`.
 - **Bundled tools:** pinned in `packaging/tools/`; the daily Tools workflow bumps them and cuts patch releases on its
   own once a first release exists. Caddy uses squirrel's own DuckDNS adapter (`caddy-dns/duckdns` has no license).
 - **Working style:** the author prefers decisions asked one batch at a time, through the question tool when

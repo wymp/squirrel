@@ -201,6 +201,12 @@ func (s *Server) authCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.loggedIn(r) || !s.hasPassword() {
+		// Caddy passes this response on: a browser opening a page goes to the login, anything else (the GUI's own
+		// requests) gets a plain 401.
+		if safeMethod(r.Header.Get("X-Forwarded-Method")) && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
 		http.Error(w, "log in to the dashboard", http.StatusUnauthorized)
 		return
 	}

@@ -2,4 +2,7 @@
 d /var/lib/squirrel           0755 root     root     -
 d /var/lib/squirrel/identity  0700 root     root     -
 d /var/lib/squirrel/manager   0700 squirrel squirrel -
+d /var/lib/squirrel/caddy     0700 squirrel-caddy squirrel-caddy -
+# The manager writes the Caddyfile here; setgid, so Caddy's group can read it.
+d /var/lib/squirrel/caddy-config 2750 squirrel squirrel-caddy -
 d /var/lib/squirrel/syncthing 0700 squirrel-syncthing squirrel-syncthing -

@@ -1,6 +1,6 @@
 # 0026 - Public HTTPS and dynamic DNS
 
-**Status:** Not started  
+**Status:** In progress (Caddy fronts the dashboard on the LAN name; the public name is built but not yet tested live)  
 **Phase:** Phase 005 - Hub  
 **Depends on:** [0006 - Spike: public HTTPS on any port](<../../../Phase 001/tasks/0006/task.md>), [0011 - Configuration document and reconciler framework](<../../../Phase 002/tasks/0011/task.md>)
 
@@ -16,3 +16,35 @@ HTTPS on non-standard external ports, and renewals work.
 Use the spike's findings ([result](<../../../Phase 001/tasks/0006/RESULT.md>)): Caddy's `dynamic_dns` app, alerts on
 failing renewals, the LAN address beside the public one, the CT-log note in the owner docs, and a live test of the
 own-domain CNAME path.
+
+## Progress (2026-12-25)
+- **Configuration:** a `public` section in the configuration document: `name` (the public host name) and `duckdns`
+  (the DuckDNS subdomain); a `*.duckdns.org` name must be that subdomain. The token is the manager's secret
+  `public.duckdns_token`.
+- **`internal/caddy`:** renders the Caddyfile: admin API off; the unit's `.local` name with a certificate from
+  Caddy's own CA (`skip_install_trust`, since Caddy can't touch the system trust store); the public name with a
+  Let's Encrypt certificate through DuckDNS's DNS-01, with `dns_challenge_override_domain` for an own domain; the
+  `dynamic_dns` app for the DuckDNS name; on a hub, Syncthing's GUI at `/syncthing/*` behind `forward_auth`, plus its
+  support-bundle route; everything else to the dashboard. Every value is checked against a strict pattern, so
+  nothing can be injected into the file.
+- **Reconciler:** runs after Syncthing's (it needs the API key); validates a changed Caddyfile with
+  `caddy validate` against scratch storage, writes it atomically, then starts or restarts `squirrel-caddy.service`. A
+  public name without its token yet serves the LAN name only, and says why in the dashboard.
+- **Service:** `squirrel-caddy.service` runs `/usr/libexec/squirrel/caddy` as `squirrel-caddy`, with only
+  `CAP_NET_BIND_SERVICE`, writing only `/var/lib/squirrel/caddy` (certificates). The Caddyfile is in
+  `/var/lib/squirrel/caddy-config/` (owned by the manager, setgid `squirrel-caddy`, file 0640). systemd's
+  `LoadCredential=` was the first choice but silently does nothing in some containers.
+- **Tool packages** now restart their service after an upgrade if it's running (`squirrel-syncthing`,
+  `squirrel-caddy`, `squirrel-rest-server`), and upgrading `squirrel` restarts Caddy and Syncthing if they run.
+- **Verified:** unit tests (each kind of site, injection refused, the reconciler's validate/write/restart and
+  idempotence, an invalid result never applied); every rendered variant validated by the real Caddy
+  (`SQUIRREL_CADDY=<binary> go test ./internal/caddy`); `test/apt-e2e.sh`: HTTPS on `squirrel-xxxxxxxx.local`, HTTP
+  redirected, a logged-out browser sent to the login, Syncthing's API refused without a session, the setup-code login
+  and password through Caddy, then Syncthing's GUI and API open; and in Chromium: the dashboard's Syncthing page
+  framing Syncthing's GUI with one login.
+- **Left:**
+  - a live test on a public name: a DuckDNS name on a non-standard external port, and an own domain through CNAMEs;
+  - a dashboard form for the public name and DuckDNS token (until then it's set in the configuration file; the
+    setup wizard, 0016, also asks for it);
+  - alerts on failing renewals (with 0014's alerts), and the CT-log note in the owner docs;
+  - a way for the owner to trust the unit's own CA for the `.local` name (download its root certificate).

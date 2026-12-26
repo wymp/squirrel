@@ -125,15 +125,23 @@ failed. With no screen, this is the only way the owner can find out.
   code. dnsmasq answers every DNS name with the unit's address, so phones show the "sign in to network" page (captive
   portal) automatically. Access-point mode is used only in setup mode; client mode the rest of the time.
 - **LAN:** the dashboard is always reachable at `https://squirrel-xxxxxxxx.local` (a certificate the unit signs
-  itself on the LAN; a trusted certificate on the public name).
-- **Public HTTPS on a hub** *(spike)* (S09):
+  itself on the LAN; a trusted certificate on the public name). Plain HTTP redirects to HTTPS.
+- **How Caddy is configured** (task 0026): the manager renders a Caddyfile from the configuration document (every
+  value checked against a strict pattern first), validates it with `caddy validate`, and only then writes it and
+  restarts `squirrel-caddy.service`; a bad configuration never replaces a working one. Caddy's admin API is off. The
+  file sits in `/var/lib/squirrel/caddy-config/`, the manager's directory but setgid `squirrel-caddy`, so Caddy (its
+  own user, allowed only to bind ports 80 and 443) can read it and nothing else of the manager's. It holds the two
+  secrets Caddy needs: the DuckDNS token and Syncthing's API key. Until the owner enters the DuckDNS token, only the
+  LAN name is served.
+- **Public HTTPS on a hub** (S09):
   - **Caddy** obtains Let's Encrypt certificates with the **DNS-01** challenge. Because DNS-01 doesn't need Let's
     Encrypt to reach the unit, the owner can forward **any** external port to the unit's 443.
-  - **DuckDNS** first: the same token updates the IP address and answers the challenge (caddy-dns/duckdns).
+  - **DuckDNS** first: the same token updates the IP address and answers the challenge (squirrel's DuckDNS adapter
+    for Caddy).
   - **Own domain** without a plugin per DNS provider: the owner adds a CNAME from `_acme-challenge.<their host>` to
     their DuckDNS name, plus a CNAME (or A record) for the host. Let's Encrypt follows CNAMEs, so validation goes
     through DuckDNS. Native DNS-provider plugins can come later.
-  - A built-in **dynamic-DNS updater** keeps the name pointed at the home IP.
+  - Caddy's **dynamic-DNS app** keeps the DuckDNS name pointed at the home IP.
   - A target-only unit can be made public the same way, if its owner forwards a port at its site; it then needs no
     tunnel.
 - **How sources reach a target** (S08). In order of preference:
@@ -203,10 +211,11 @@ Layout on the drive:
   backups are taken.
 - **Folders inside folders.** A Syncthing folder may sit inside another one, as long as the outer folder ignores its
   path (S07, invariant 6). The hub treats each folder separately, for sync and for backup sets.
-- **Syncthing's interface in the dashboard** *(spike)* (S10):
+- **Syncthing's interface in the dashboard** (S10):
   - Syncthing's GUI listens on localhost only, with an unused random password.
   - Caddy serves it at `/syncthing/` on the hub's own domain, behind the dashboard's login (`forward_auth`). On the
-    dashboard's origin it renders inside the dashboard with Syncthing's default framing protection.
+    dashboard's origin it renders inside the dashboard (the dashboard's `/syncthing` page frames it) with Syncthing's
+    default framing protection. A logged-out browser is sent to the login; the GUI's own requests get a 401.
   - Caddy injects Syncthing's API key, so the owner logs in once. The dashboard supplies the CSRF protection that
     API-key requests skip: a `SameSite=Strict` session cookie, and refusing cross-site unsafe requests.
   - Squirrel answers Syncthing's first-run questions (usage reporting off unless the owner opts in) and turns off its

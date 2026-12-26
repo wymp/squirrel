@@ -156,3 +156,26 @@ func TestSecrets(t *testing.T) {
 		t.Fatal("empty value didn't delete")
 	}
 }
+
+func TestPublicValidation(t *testing.T) {
+	for _, tc := range []struct {
+		p  Public
+		ok bool
+	}{
+		{Public{}, true},
+		{Public{Name: "home.duckdns.org", DuckDNS: "home"}, true},
+		{Public{Name: "files.example.com", DuckDNS: "home"}, true},
+		{Public{Name: "other.duckdns.org", DuckDNS: "home"}, false},
+		{Public{Name: "files.example.com"}, false},
+		{Public{DuckDNS: "home"}, false},
+		{Public{Name: "Files.Example.com", DuckDNS: "home"}, false},
+		{Public{Name: "files.example.com\n}", DuckDNS: "home"}, false},
+		{Public{Name: "files.example.com", DuckDNS: "home.duckdns.org"}, false},
+	} {
+		d := Default("squirrel-0a1b2c3d")
+		d.Public = tc.p
+		if err := d.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc.p, err)
+		}
+	}
+}

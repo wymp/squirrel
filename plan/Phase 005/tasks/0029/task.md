@@ -1,6 +1,6 @@
 # 0029 - Syncthing on the hub
 
-**Status:** In progress (Syncthing runs and is settled by a reconciler; the dashboard proxy waits on 0027 and 0026, the drive guard on 0022)  
+**Status:** In progress (Syncthing runs, is settled by a reconciler, and opens inside the dashboard with one login; the drive guard waits on 0022)  
 **Phase:** Phase 005 - Hub  
 **Depends on:** [0005 - Spike: Syncthing's interface inside the dashboard](<../../../Phase 001/tasks/0005/task.md>), [0022 - Mount safety](<../../../Phase 004/tasks/0022/task.md>), [0027 - Dashboard app and admin login](<../0027/task.md>)
 
@@ -43,5 +43,8 @@ reporting and self-upgrade settled by the reconciler, and a route for the suppor
   v2.2.0 (`SQUIRREL_SYNCTHING=<binary> go test ./internal/syncthing`): settled on the first run, unchanged on the
   second, the unit's device ID, unauthenticated requests refused; and under systemd in a container, and in
   `test/apt-e2e.sh`: turning on `sync_hub` starts Syncthing as its own user with the unit's device ID.
-- **Left:** the `/syncthing/` proxy behind the dashboard login (needs 0027 and Caddy from 0026); the drive guard
-  (0022); importing an existing identity (0049); a dashboard switch for the capability (setup wizard, 0016).
+- **In the dashboard (with 0026):** Caddy serves the GUI at `/syncthing/` behind the dashboard's login, with the API
+  key injected; the dashboard's Syncthing page frames it. Checked in `test/apt-e2e.sh` and in Chromium: one login,
+  the GUI renders.
+- **Left:** the drive guard (0022); importing an existing identity (0049); a dashboard switch for the capability
+  (setup wizard, 0016).

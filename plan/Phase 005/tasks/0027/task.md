@@ -1,6 +1,6 @@
 # 0027 - Dashboard app and admin login
 
-**Status:** In progress (login, sessions, lockout and the shell work behind the manager; serving through Caddy waits on 0026)  
+**Status:** Done  
 **Phase:** Phase 005 - Hub  
 **Depends on:** [0026 - Public HTTPS and dynamic DNS](<../0026/task.md>), [0012 - Privileged helper](<../../../Phase 002/tasks/0012/task.md>)
 
@@ -35,4 +35,6 @@ The dashboard shell with navigation is live behind the login, and lockout works.
 - **Verified:** unit tests (first run, lockout per client and not for others, cross-site refusals including
   look-alike origins, headers, password changes); under systemd with the real helper: the setup code from the card
   logs in, the password is set, the dashboard and the auth check open.
-- **Left:** serving through Caddy on the LAN name and the public name (0026), and checking it in a browser.
+- **Through Caddy (2026-12-25, with 0026):** the dashboard on `https://squirrel-xxxxxxxx.local`, checked in
+  `test/apt-e2e.sh` and in Chromium. A logged-out browser opening a page behind `/auth/check` is sent to the login
+  (303); other requests get a 401. The public name is 0026's live test.

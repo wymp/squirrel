@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -30,7 +31,26 @@ type Document struct {
 	Unit         Unit         `json:"unit"`
 	Capabilities Capabilities `json:"capabilities"`
 	Network      Network      `json:"network"`
+	Public       Public       `json:"public"`
 	Updates      Updates      `json:"updates"`
+}
+
+// Public is how a hub is reached from the internet (S09). Empty Name means LAN only. The DuckDNS token is a secret
+// ("public.duckdns_token").
+type Public struct {
+	// Name is the public hostname: a DuckDNS name (home.duckdns.org) or the owner's own (files.example.com).
+	Name string `json:"name,omitempty"`
+	// DuckDNS is the DuckDNS subdomain (without .duckdns.org) that follows the home IP address and answers the
+	// certificate challenge. For an own domain, the owner points _acme-challenge.<name> at it with a CNAME.
+	DuckDNS string `json:"duckdns,omitempty"`
+}
+
+// DuckDNSName returns the full DuckDNS name, or "" if there's none.
+func (p Public) DuckDNSName() string {
+	if p.DuckDNS == "" {
+		return ""
+	}
+	return p.DuckDNS + ".duckdns.org"
 }
 
 // Unit is the unit's identity as the configuration sees it (the secrets are in the identity bundle).
@@ -69,7 +89,11 @@ func Default(unitID string) *Document {
 	}
 }
 
-var hhmm = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+var (
+	hhmm     = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+	hostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	duckSub  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
 
 // Validate checks the document's invariants.
 func (d *Document) Validate() error {
@@ -82,6 +106,17 @@ func (d *Document) Validate() error {
 	}
 	if d.Unit.SetupComplete && !d.Capabilities.SyncHub && !d.Capabilities.BackupTarget {
 		errs = append(errs, errors.New("a set-up unit needs at least one capability (sync hub or backup target)"))
+	}
+	if p := d.Public; p.Name != "" || p.DuckDNS != "" {
+		if !hostname.MatchString(p.Name) {
+			errs = append(errs, fmt.Errorf("public.name %q isn't a hostname", p.Name))
+		}
+		if !duckSub.MatchString(p.DuckDNS) {
+			errs = append(errs, fmt.Errorf("public.duckdns %q: want the DuckDNS subdomain, without .duckdns.org", p.DuckDNS))
+		}
+		if strings.HasSuffix(p.Name, ".duckdns.org") && p.Name != p.DuckDNSName() {
+			errs = append(errs, fmt.Errorf("public.name %q is a DuckDNS name other than public.duckdns", p.Name))
+		}
 	}
 	if !hhmm.MatchString(d.Updates.RestartWindow) {
 		errs = append(errs, fmt.Errorf("updates.restart_window %q: want HH:MM", d.Updates.RestartWindow))

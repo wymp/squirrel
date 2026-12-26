@@ -118,6 +118,23 @@ EOF
 esac
 chmod 0755 "$work/root/$bin"
 
+# A long-running tool keeps running the old binary until it restarts: restart its service after an upgrade, if it's
+# running (squirrel's manager decides whether it runs at all).
+scripts=
+case $tool in
+  syncthing | caddy | rest-server)
+    cat > "$work/postinst" <<EOF
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ] && [ "\$1" = configure ] && [ -n "\$2" ]; then
+  systemctl try-restart squirrel-$tool.service || true
+fi
+EOF
+    scripts="scripts:
+  postinstall: $work/postinst"
+    ;;
+esac
+
 cat > "$work/nfpm.yaml" <<EOF
 name: squirrel-$tool
 arch: $arch
@@ -142,6 +159,7 @@ contents:
       mode: 0755
   - src: $work/root/copyright
     dst: /usr/share/doc/squirrel-$tool/copyright
+$scripts
 EOF
 docker run --rm --user "$(id -u):$(id -g)" -v "$repo:/src" -w /src -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct -- packaging/tools scripts/package-tool 2>/dev/null | grep . || date +%s)" \
   goreleaser/nfpm:latest package --config "$work/nfpm.yaml" --packager deb --target dist/

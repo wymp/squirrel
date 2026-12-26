@@ -45,7 +45,7 @@ Top-level tasks only, in rough execution order. Check a box when the task's stat
 ## Phase 005 - Hub
 
 * [ ] [0026 - Public HTTPS and dynamic DNS](<./Phase 005/tasks/0026/task.md>)
-* [ ] [0027 - Dashboard app and admin login](<./Phase 005/tasks/0027/task.md>)
+* [x] [0027 - Dashboard app and admin login](<./Phase 005/tasks/0027/task.md>)
 * [ ] [0028 - Hub dashboard](<./Phase 005/tasks/0028/task.md>)
 * [ ] [0029 - Syncthing on the hub](<./Phase 005/tasks/0029/task.md>)
 * [ ] [0030 - Pairing helpers](<./Phase 005/tasks/0030/task.md>)

@@ -8,7 +8,7 @@
 #     changes survived.
 #  4. Re-signs the repository with a stranger's key and checks that apt refuses it.
 #
-# Usage: test/apt-e2e.sh    Needs Docker (privileged containers), gpg, apt-ftparchive (apt-utils).
+# Usage: test/apt-e2e.sh    (SQUIRREL_E2E_KEEP=1 keeps the containers for a look.) Needs Docker (privileged containers), gpg, apt-ftparchive (apt-utils).
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,6 +17,7 @@ tmp="$(mktemp -d)"
 net="squirrel-e2e-$$"
 web="$net-web"; unit="$net-unit"
 cleanup() {
+  if [ -n "${SQUIRREL_E2E_KEEP:-}" ]; then echo "kept the containers ($unit, $web) and $tmp" >&2; return; fi
   docker rm -f "$web" "$unit" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
@@ -44,8 +45,10 @@ for v in 0.1.0 0.2.0; do
   make --no-print-directory deb ARCH=amd64 DEB_VERSION="$v" VERSION="v$v" >/dev/null
 done
 scripts/package-tool syncthing amd64 >/dev/null
-cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel_0.1.0_amd64.deb "$tmp/v1/"
-cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel_0.2.0_amd64.deb "$tmp/v2/"
+scripts/package-tool caddy amd64 >/dev/null
+for v in 1 2; do
+  cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel-caddy_*_amd64.deb "dist/squirrel_0.$v.0_amd64.deb" "$tmp/v$v/"
+done
 publish() { # DEBDIR
   SIGNING_KEY="$fpr" scripts/apt-repo "$tmp/site/apt" stable="$1" >/dev/null
   cp dist/keyring/squirrel-archive-keyring.asc "$tmp/site/apt/"
@@ -100,6 +103,31 @@ grep -qF "$device" <<<"$(out 'curl -fs -H "X-API-Key: $(sed -n "s/^STGUIAPIKEY=/
 grep -qx 403 <<<"$(out 'curl -s -o /dev/null -w "%{http_code}" 127.0.0.1:8384/rest/config/options')" \
   || fail "Syncthing's API answered without the key"
 echo "ok: Syncthing runs as the hub, with the unit's device ID, and refuses requests without the key"
+
+step "Caddy: HTTPS on the LAN name, Syncthing's GUI behind the dashboard's login"
+for _ in $(seq 20); do grep -qx active <<<"$(out 'systemctl is-active squirrel-caddy')" && break; sleep 1; done
+grep -qx active <<<"$(out 'systemctl is-active squirrel-caddy')" || { out 'journalctl -u squirrel-caddy -n 30'; fail "Caddy isn't running"; }
+id="$(out 'sed -n "s/.*\"unit_id\": \"\([^\"]*\)\".*/\1/p" /var/lib/squirrel/unit.json')"
+code="$(out 'sed -n "s/^Setup code:[[:space:]]*//p" /boot/firmware/squirrel-card.txt')"
+# curl through Caddy, as a browser on the LAN would (the unit's own CA isn't trusted here, hence -k).
+via() { out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar -c /tmp/jar -H 'Origin: https://$id.local' -o /dev/null -w '%{http_code} %{redirect_url}' $1"; }
+grep -q "^200" <<<"$(via "https://$id.local/login")" || fail "no login page over HTTPS"
+grep -q "^308 https://$id.local/login" <<<"$(via "http://$id.local/login --resolve $id.local:80:127.0.0.1")" \
+  || fail "HTTP doesn't redirect to HTTPS"
+grep -q "^303 https://$id.local/login" <<<"$(via "-H 'Accept: text/html' https://$id.local/syncthing/")" \
+  || fail "Syncthing's GUI didn't send a logged-out browser to the login"
+grep -q "^401" <<<"$(via "https://$id.local/syncthing/rest/system/status")" || fail "Syncthing's API answered without a login"
+grep -q "^404" <<<"$(via "https://$id.local/healthz")" || fail "healthz answered through Caddy"
+grep -q "^303" <<<"$(via "-d secret=$code https://$id.local/login")" || fail "the setup code didn't log in"
+grep -qE "^(200|303)" <<<"$(via "-d password=correct+horse+battery+staple -d again=correct+horse+battery+staple https://$id.local/settings/password")" \
+  || fail "couldn't set the admin password"
+grep -q "^200" <<<"$(via "https://$id.local/syncthing/")" || fail "Syncthing's GUI isn't reachable when logged in"
+grep -q "^200" <<<"$(via "https://$id.local/syncthing")" || fail "the dashboard's Syncthing page isn't reachable"
+grep -qF "$device" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/syncthing/rest/system/status")" \
+  || fail "Syncthing's API isn't reachable through Caddy when logged in"
+grep -q "^401" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://$id.local/syncthing/rest/system/status")" \
+  || fail "Syncthing's API answered a request without the session"
+echo "ok: $id.local serves the dashboard over HTTPS; Syncthing's GUI and API need the dashboard's login"
 
 step "unattended update to 0.2.0"
 publish "$tmp/v2"

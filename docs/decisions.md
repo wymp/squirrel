@@ -154,6 +154,9 @@ Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner
   `sessionCookiePath` and `insecureAllowFrameLoading` options let it work inside the dashboard; Caddy injects
   Syncthing's credentials". Neither option is needed: the API key avoids Syncthing's sessions, and same-origin
   framing works by default.
+- 2026-12-25: as built (task 0026): the manager writes the Caddyfile and restarts Caddy (admin API off); the GUI is
+  `/syncthing/*` and the dashboard's own `/syncthing` page frames it; Syncthing's self-upgrade endpoint answers 501
+  in the GUI (squirrel updates it through apt).
 
 ## S11: Desired-state configuration with idempotent reconcilers (Accepted)
 
