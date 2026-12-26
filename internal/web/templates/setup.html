@@ -26,6 +26,11 @@
     <button type="submit">Next</button>
   </form>
 
+  {{else if eq .Step "drive"}}
+  <h1>The drive</h1>
+  {{template "storagecard" .}}
+  <p><a href="{{.Next}}">{{if and .Pool .Pool.Prepared}}Next{{else}}Skip for now{{end}}</a></p>
+
   {{else if eq .Step "public"}}
   <h1>Public address</h1>
   <p class="hint">So your devices reach this unit away from home, with a trusted certificate. You can do this later
@@ -48,6 +53,7 @@
   <dl>
     <dt>Name</dt><dd>{{.Unit}}</dd>
     <dt>For</dt><dd>{{if and .Doc.Capabilities.SyncHub .Doc.Capabilities.BackupTarget}}sync hub and backup target{{else if .Doc.Capabilities.SyncHub}}sync hub{{else if .Doc.Capabilities.BackupTarget}}backup target{{else}}<a href="/setup?step=role">not chosen yet</a>{{end}}</dd>
+    <dt>Drive</dt><dd>{{if .Pool}}{{if .Pool.Prepared}}{{range .Pool.Drives}}{{.Describe}} {{end}}{{else}}<a href="/setup?step=drive">none yet</a>{{end}}{{else}}-{{end}}</dd>
     <dt>Public address</dt><dd>{{with .Doc.Public.URL}}{{.}}{{else}}none: home network only{{end}}</dd>
     {{if .Doc.Capabilities.BackupTarget}}<dt>Hub</dt><dd>{{with .Doc.Target.Relay}}{{.Hub}}, relaying this unit{{else}}{{$hub := ""}}{{range .Doc.Target.Sources}}{{if eq .Kind "hub"}}{{$hub = .Name}}{{end}}{{end}}{{if $hub}}{{$hub}}{{else}}none{{end}}{{end}}</dd>{{end}}
   </dl>

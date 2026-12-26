@@ -30,7 +30,7 @@ else
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
-  systemctl enable squirrel-firstboot.service squirrel-helper.socket squirrel-manager.service >/dev/null
+  systemctl enable squirrel-firstboot.service squirrel-helper.socket squirrel-manager.service squirrel-storage.service >/dev/null
   # On upgrades, restart what's running so the new version and unit files take effect (first boot is a one-shot; it
   # runs once per boot). The manager turns Syncthing and Caddy on and off; this only restarts them if they're running.
   if [ "$1" = "configure" ] && [ -n "$2" ]; then

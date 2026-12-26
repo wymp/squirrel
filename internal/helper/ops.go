@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -30,6 +31,10 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"}
+	if _, err := os.Stat("/run/udev/control"); err != nil {
+		// No udev (a container): device-mapper and LVM make their own device nodes instead of waiting for it.
+		cmd.Env = append(cmd.Env, "DM_DISABLE_UDEV=1")
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -47,6 +52,7 @@ type Env struct {
 	BootDir     string // the boot partition, /boot/firmware
 	RunDir      string // /run, for reboot-required
 	IdentityDir string // the unit's root-only identity, /var/lib/squirrel/identity
+	Storage     *storage.Pool
 }
 
 // Systemctl is systemctl's path on Debian.
@@ -115,7 +121,59 @@ func Ops(env *Env) []Op {
 			got := normalizeCode(a.Code)
 			return SetupCodeResult{OK: subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1}, nil
 		}),
+		// Drives (tasks 0020, 0023): what's attached, the pool's state, and preparing the first drive.
+		Define("storage.list", false, func(ctx context.Context, _ *NoArgs) (any, error) {
+			return env.Storage.List(ctx)
+		}),
+		Define("storage.status", false, func(ctx context.Context, _ *NoArgs) (any, error) {
+			return env.Storage.Status(ctx)
+		}),
+		// Erasing a drive needs the unit key's last characters, from the card (S25): proof the owner holds the key the
+		// drive will be encrypted with, which also opens it on another computer.
+		Define("storage.prepare", true, func(ctx context.Context, a *PrepareArgs) (any, error) {
+			b, err := provision.Load(filepath.Join(env.IdentityDir, provision.StateFile))
+			if err != nil {
+				return nil, err
+			}
+			k, err := b.Key()
+			if err != nil {
+				return nil, err
+			}
+			want := normalizeCode(k.Suffix(KeySuffixLen))
+			if subtle.ConstantTimeCompare([]byte(normalizeCode(a.KeySuffix)), []byte(want)) != 1 {
+				return nil, ErrWrongKeySuffix
+			}
+			return env.Storage.Prepare(ctx, a.Device, string(b.UnitID), k.DriveKey())
+		}),
 	}
+}
+
+// KeySuffixLen is how many of the unit key's last characters preparing a drive asks for.
+const KeySuffixLen = 4
+
+// ErrWrongKeySuffix is storage.prepare's answer to characters that aren't the end of this unit's key.
+var ErrWrongKeySuffix = errors.New("those aren't the last characters of this unit's key")
+
+// PrepareArgs names the drive to erase and add, with the unit key's last characters.
+type PrepareArgs struct {
+	Device    string `json:"device"`
+	KeySuffix string `json:"key_suffix"`
+}
+
+// Validate implements Args.
+func (a *PrepareArgs) Validate() error {
+	if !storage.ValidDevice(a.Device) {
+		return fmt.Errorf("%q isn't a drive", a.Device)
+	}
+	if n := len(normalizeCode(a.KeySuffix)); n != KeySuffixLen {
+		return fmt.Errorf("enter the last %d characters of the unit key", KeySuffixLen)
+	}
+	return nil
+}
+
+// Redacted implements Redacter.
+func (a *PrepareArgs) Redacted() any {
+	return map[string]string{"device": a.Device, "key_suffix": "[redacted]"}
 }
 
 // SetupCodeArgs is a setup code to check.

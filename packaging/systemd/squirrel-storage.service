@@ -1,0 +1,19 @@
+[Unit]
+Description=Squirrel: the data pool, unlocked and mounted at /srv/squirrel/data (S26, S28)
+Documentation=https://github.com/wymp/squirrel
+After=local-fs.target squirrel-firstboot.service
+# Until a drive is prepared there's no pool: the unit is skipped, and the services that require it run without one.
+ConditionPathExists=/var/lib/squirrel/identity/storage.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Unlocks every drive with the key on the SD card, waiting up to 90 seconds for slow USB drives; activates the volume
+# group only if all of them are there; checks the volume's marker; mounts it. With a drive missing it fails, and so do
+# the services that require it (Syncthing, rest-server, backups, maintenance): a missing drive is never mistaken for
+# an empty folder (S07, task 0022). No ExecStop: stopping this unit stops those services but leaves the volume mounted.
+ExecStart=/usr/sbin/squirrel-helper storage-up
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

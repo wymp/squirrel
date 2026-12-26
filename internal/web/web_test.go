@@ -23,6 +23,7 @@ import (
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
 )
@@ -830,8 +831,12 @@ func TestSetupWizard(t *testing.T) {
 	}
 	rev := func() string { return strconv.FormatInt(tt.srv.Config.Get().Revision, 10) }
 	w := tt.do(post("/setup/role", url.Values{"revision": {rev()}, "role": {"target"}}, sess))
-	if caps := tt.srv.Config.Get().Capabilities; w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup?step=pair" || caps.SyncHub || !caps.BackupTarget {
+	if caps := tt.srv.Config.Get().Capabilities; w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup?step=drive" || caps.SyncHub || !caps.BackupTarget {
 		t.Fatalf("role: %d %s %+v", w.Code, w.Header().Get("Location"), caps)
+	}
+	// Without the helper's storage, the drive step says so and goes on to the target's hub.
+	if page := get("/setup?step=drive"); !strings.Contains(page, "manage drives") || !strings.Contains(page, `href="/setup?step=pair"`) {
+		t.Errorf("the drive step:\n%s", page)
 	}
 	page := get("/setup?step=pair")
 	if !strings.Contains(page, `name="next" value="/setup?step=done"`) || !strings.Contains(page, "nothing needs forwarding") {
@@ -854,7 +859,7 @@ func TestSetupWizard(t *testing.T) {
 
 	// A hub: the public step's errors stay in the wizard, and saving goes on to the summary; next can't leave it.
 	w = tt.do(post("/setup/role", url.Values{"revision": {rev()}, "role": {"both"}}, sess))
-	if w.Header().Get("Location") != "/setup?step=public" {
+	if w.Header().Get("Location") != "/setup?step=drive" || !strings.Contains(get("/setup?step=drive"), `href="/setup?step=public"`) {
 		t.Fatalf("role both: %s", w.Header().Get("Location"))
 	}
 	w = tt.do(post("/settings/public", url.Values{"revision": {rev()}, "duckdns": {"home"}, "next": {"/setup?step=done"}}, sess))
@@ -869,6 +874,65 @@ func TestSetupWizard(t *testing.T) {
 	form.Set("next", "/setup?step=done")
 	if w := tt.do(post("/settings/public", form, sess)); w.Header().Get("Location") != "/setup?step=done" {
 		t.Errorf("saving in the wizard: %s", w.Header().Get("Location"))
+	}
+}
+
+type fakeStorage struct {
+	status   storage.Status
+	drives   []storage.Drive
+	prepared []string
+	err      error
+}
+
+func (f *fakeStorage) Drives(context.Context) ([]storage.Drive, error) { return f.drives, nil }
+func (f *fakeStorage) Status(context.Context) (*storage.Status, error) { s := f.status; return &s, nil }
+func (f *fakeStorage) Prepare(_ context.Context, device, suffix string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.prepared = append(f.prepared, device+" "+suffix)
+	f.status = storage.Status{Prepared: true, Mounted: true, Size: 2e12, Free: 1e12,
+		Drives: []storage.MemberStatus{{Member: storage.Member{Model: "Expansion HDD", Serial: "NAAB1", Size: 2e12}, Present: true}}}
+	return nil
+}
+
+func TestStorage(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	fs := &fakeStorage{drives: []storage.Drive{
+		{Path: "/dev/mmcblk0", State: storage.DriveSystem, Size: 32e9},
+		{Path: "/dev/sda", Model: "Expansion HDD", Transport: "usb", Size: 2e12, State: storage.DriveEmpty},
+		{Path: "/dev/sdb", Model: "Old", Size: 1e12, State: storage.DriveData, Detail: "ntfs “Photos”"},
+		{Path: "/dev/sdc", Model: "Stick", Size: 5e11, State: storage.DriveInUse, Detail: "mounted at /media/stick"},
+	}}
+	tt.srv.Storage = fs
+	page := tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String()
+	if !strings.Contains(page, `value="/dev/sda"`) || !strings.Contains(page, "It has data on it: ntfs “Photos”") ||
+		strings.Contains(page, `value="/dev/sdc"`) || strings.Contains(page, `value="/dev/mmcblk0"`) {
+		t.Errorf("the drives offered:\n%s", page)
+	}
+	if w := tt.do(post("/settings/storage/prepare", url.Values{"device": {"/dev/sda"}, "key_suffix": {"ABCD"}}, sess)); w.Code != http.StatusBadRequest || len(fs.prepared) != 0 {
+		t.Errorf("without confirming: %d", w.Code)
+	}
+	fs.err = errors.New("helper: those aren't the last characters of this unit's key")
+	w := tt.do(post("/settings/storage/prepare", url.Values{"device": {"/dev/sda"}, "erase": {"yes"}, "key_suffix": {"ABCD"}, "next": {"/setup?step=public"}}, sess))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The drive wasn&#39;t prepared: those aren&#39;t the last characters") ||
+		!strings.Contains(w.Body.String(), "Setting up") {
+		t.Errorf("a wrong key in the wizard: %d\n%s", w.Code, w.Body.String())
+	}
+	fs.err = nil
+	w = tt.do(post("/settings/storage/prepare", url.Values{"device": {"/dev/sda"}, "erase": {"yes"}, "key_suffix": {"ABCD"}}, sess))
+	if w.Code != http.StatusSeeOther || len(fs.prepared) != 1 || fs.prepared[0] != "/dev/sda ABCD" {
+		t.Fatalf("prepare: %d %v", w.Code, fs.prepared)
+	}
+	page = tt.do(req{method: "GET", path: "/settings/storage?prepared=1", cookie: sess}).Body.String()
+	if !strings.Contains(page, "The drive is ready") || !strings.Contains(page, "Expansion HDD (NAAB1)") || strings.Contains(page, "Erase and use") {
+		t.Errorf("after preparing:\n%s", page)
+	}
+	fs.status.Problem, fs.status.Drives[0].Present = "a drive is missing: Expansion HDD (NAAB1)", false
+	if page := tt.do(req{method: "GET", path: "/settings/storage", cookie: sess}).Body.String(); !strings.Contains(page, "missing</td>") || !strings.Contains(page, "Problem: a drive is missing") {
+		t.Errorf("a missing drive:\n%s", page)
 	}
 }
 

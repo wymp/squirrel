@@ -16,7 +16,19 @@ cd "$repo"
 tmp="$(mktemp -d)"
 net="squirrel-e2e-$$"
 web="$net-web"; unit="$net-unit"
+# The test drive's loop device and device-mapper volumes belong to the host's kernel, not the container: release them
+# even when keeping the containers.
+release_drive() {
+  # The services first: each has its own mount namespace, which holds the volume open.
+  docker exec "$unit" sh -c 'export DM_DISABLE_UDEV=1
+    systemctl stop squirrel-storage squirrel-syncthing squirrel-rest-server squirrel-backup squirrel-maintenance 2>/dev/null
+    umount /srv/squirrel/data 2>/dev/null
+    lvm vgchange --activate n squirrel >/dev/null 2>&1
+    for m in /dev/mapper/squirrel-*; do [ -e "$m" ] && cryptsetup close "${m#/dev/mapper/}"; done
+    for l in $(losetup -j /root/drive1.img -O NAME -n 2>/dev/null); do losetup -d "$l"; done' >/dev/null 2>&1 || true
+}
 cleanup() {
+  release_drive
   if [ -n "${SQUIRREL_E2E_KEEP:-}" ]; then echo "kept the containers ($unit, $web) and $tmp" >&2; return; fi
   docker rm -f "$web" "$unit" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
@@ -243,6 +255,42 @@ relayed() { out 'cat /var/lib/squirrel/backup/history.jsonl' | grep '"snapshot"'
 for _ in $(seq 60); do [ "$(relayed)" -ge 1 ] && break; sleep 1; done
 [ "$(relayed)" -ge 1 ] || { out 'cat /var/lib/squirrel/backup/history.jsonl'; out 'journalctl -u squirrel-backup -n 20'; fail "no backup through the relay"; }
 echo "ok: a target with no public address is relayed by its hub, and the hub backs up through the tunnel"
+
+step "a drive: encrypted, pooled, holding what was there, and never mistaken for an empty folder when it's missing"
+# A loop device stands in for a USB drive (task 0020); the helper offers loop devices only with this drop-in.
+in_unit 'mkdir -p /etc/systemd/system/squirrel-helper.service.d &&
+  printf "[Service]\nEnvironment=SQUIRREL_STORAGE_ALLOW_LOOP=1\n" > /etc/systemd/system/squirrel-helper.service.d/test.conf &&
+  systemctl daemon-reload && systemctl restart squirrel-helper.service'
+dev="$(out 'truncate -s 400M /root/drive1.img && losetup -f --show /root/drive1.img')"
+[ -n "$dev" ] || fail "no loop device"
+storage_page() { out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/storage"; }
+grep -q "value=\"$dev\"" <<<"$(storage_page)" || { storage_page; fail "the drive isn't offered in the dashboard"; }
+# Erasing it needs the unit key's last characters, from the card.
+grep -q "^400" <<<"$(via "--data-urlencode device=$dev -d erase=yes -d key_suffix=0000 https://$id.local/settings/storage/prepare")" \
+  || fail "prepared a drive without the unit key"
+suffix="$(out "sed -n 's/.*\"unit_key\": *\"[A-Z0-9-]*-\([A-Z0-9]\{4\}\)\".*/\1/p' /var/lib/squirrel/identity/bundle.json")"
+grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode device=$dev -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/prepare")" \
+  || { out 'journalctl -u squirrel-helper -u squirrel-storage -u squirrel-manager -n 30'; fail "preparing the drive failed"; }
+grep -q "The data.*volume is mounted" <<<"$(storage_page | tr '\n' ' ')" || { storage_page | sed -n "/<main/,/<\/main>/p"; out "squirrel-helper call storage.status"; fail "the Storage page doesn't show the volume"; }
+[ "$(out 'cryptsetup luksDump '"$dev"' | sed -n "s/^Version:[[:space:]]*//p"')" = 2 ] || fail "the drive isn't LUKS2"
+[ "$(out 'findmnt -n -o SOURCE /srv/squirrel/data')" = /dev/mapper/squirrel-data ] || fail "the volume isn't mounted"
+in_unit 'test -s /srv/squirrel/data/.squirrel-volume && test -s /srv/squirrel/data/sync/Docs/doc1.txt && test -s /srv/squirrel/data/restic/this-unit/config' \
+  || fail "what was in the data directory didn't move onto the drive"
+for _ in $(seq 30); do [ "$(out 'systemctl is-active squirrel-syncthing squirrel-rest-server' | sort -u)" = active ] && break; sleep 1; done
+[ "$(out 'systemctl is-active squirrel-syncthing squirrel-rest-server' | sort -u)" = active ] || fail "the services didn't come back"
+as_hub "check" >/dev/null || fail "the hub's repository doesn't check out on the drive"
+# Pull the drive: the volume stays offline, the services that use it stop, and nothing writes to the SD card.
+# shellcheck disable=SC2016 # expands inside the unit
+in_unit 'systemctl stop squirrel-storage squirrel-syncthing squirrel-rest-server && umount /srv/squirrel/data && export DM_DISABLE_UDEV=1 &&
+  lvm vgchange --activate n squirrel >/dev/null && cryptsetup close "$(ls /dev/mapper | grep "^squirrel-[0-9a-f]")" && losetup -d '"$dev"
+if in_unit 'timeout 200 systemctl start squirrel-syncthing' >/dev/null 2>&1; then fail "Syncthing started with its drive missing"; fi
+grep -q "drive missing" <<<"$(out 'journalctl -u squirrel-storage -n 5')" || fail "the storage service didn't say the drive is missing"
+# shellcheck disable=SC2016 # expands inside the unit
+in_unit 'test -z "$(ls -A /srv/squirrel/data)"' || fail "something wrote to the SD card with the drive missing"
+# Plug it back in: it unlocks with the key on the SD card, and everything starts again.
+in_unit 'losetup -f /root/drive1.img && systemctl start squirrel-syncthing squirrel-rest-server' || fail "the drive didn't come back"
+in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data isn't back"
+echo "ok: a drive becomes the encrypted pool with what was there, and a missing drive keeps the services off"
 
 step "notifications: a webhook set up in the dashboard gets the test message"
 # A webhook receiver next to the repository (the python image has what it takes).

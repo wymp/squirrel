@@ -4,6 +4,8 @@ Documentation=https://github.com/wymp/squirrel
 After=network-online.target squirrel-firstboot.service
 Wants=network-online.target
 # The data volume must be mounted first; task 0022 makes this a full guard.
+Requires=squirrel-storage.service
+After=squirrel-storage.service
 RequiresMountsFor=/srv/squirrel/data
 # squirrel-manager writes the accounts, then starts this service.
 ConditionPathExists=/var/lib/squirrel/restic-auth/htpasswd

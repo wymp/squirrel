@@ -16,6 +16,7 @@ import (
 var setupSteps = map[string]string{
 	"":       "Welcome",
 	"role":   "What it's for",
+	"drive":  "The drive",
 	"public": "Public address",
 	"pair":   "Your hub",
 	"done":   "Summary",
@@ -39,6 +40,15 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, status int,
 	}
 	if form != nil {
 		d.Public = *form
+	}
+	switch step {
+	case "drive":
+		s.storageData(r.Context(), &d)
+		d.Next = setupAfterDrive(doc)
+	case "done":
+		if s.Storage != nil {
+			s.storageData(r.Context(), &d)
+		}
 	}
 	if results, _ := s.Results(); results != nil {
 		if res, ok := results["caddy"]; ok {
@@ -72,11 +82,7 @@ func (s *Server) setupRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("setup: capabilities", "role", role)
-	next := "/setup?step=public"
-	if role == "target" {
-		next = "/setup?step=pair"
-	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, "/setup?step=drive", http.StatusSeeOther)
 }
 
 // setupFinish ends setup mode.
@@ -103,6 +109,14 @@ func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
 
 var errNoRole = errors.New("no capability chosen")
 
+// setupAfterDrive is the step after the drive: a hub's public address, or a target-only unit's hub.
+func setupAfterDrive(doc *config.Document) string {
+	if doc.Capabilities.SyncHub {
+		return "/setup?step=public"
+	}
+	return "/setup?step=pair"
+}
+
 // wizardNext is where a shared form goes after saving when the wizard sent it: only a wizard step, so the field can't
 // redirect anywhere else.
 func wizardNext(r *http.Request) string {
@@ -117,8 +131,11 @@ func wizardNext(r *http.Request) string {
 
 // wizardStep is the step a shared form's errors go back to.
 func wizardStep(r *http.Request) string {
-	if r.URL.Path == "/backups/pair" {
+	switch r.URL.Path {
+	case "/backups/pair":
 		return "pair"
+	case "/settings/storage/prepare":
+		return "drive"
 	}
 	return "public"
 }

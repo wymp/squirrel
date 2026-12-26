@@ -74,3 +74,4 @@ a.button { display: inline-block; padding: .6rem 1.2rem; border-radius: 6px; bac
 fieldset.choices { border: 0; padding: 0; margin: 1rem 0 0; }
 fieldset.choices label { display: flex; gap: .6rem; align-items: baseline; font-weight: 400; padding: .75rem; border: 1px solid var(--line); border-radius: 6px; margin: 0 0 .6rem; cursor: pointer; }
 fieldset.choices input { width: auto; flex: none; }
+input.inline { width: auto; margin: 0 .4rem 0 0; }

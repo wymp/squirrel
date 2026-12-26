@@ -11,6 +11,7 @@ import (
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 )
 
@@ -63,6 +64,9 @@ func TestCurrent(t *testing.T) {
 		Results: func() (map[string]reconcile.Result, int) {
 			return map[string]reconcile.Result{"caddy": {Err: "validate: bad"}, "alerts": {Err: "ignored"}, "syncthing": {}}, 1
 		},
+		Storage: func(context.Context) (*storage.Status, error) {
+			return &storage.Status{Prepared: true, Problem: "a drive is missing: Expansion HDD (NAAB1)"}, nil
+		},
 		Now: func() time.Time { return now },
 	}
 	var keys []string
@@ -75,7 +79,7 @@ func TestCurrent(t *testing.T) {
 	want := []string{
 		"backup:docs:gma", "backup:never:gma", "backup:new:gma", "backup:pics:gma",
 		"maintenance:laptop-aaaaaa", "overdue:docs:gma", "overdue:never:gma",
-		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa",
+		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa", "storage",
 	}
 	if strings.Join(keys, " ") != strings.Join(want, " ") {
 		t.Errorf("keys:\n got %v\nwant %v", keys, want)
@@ -85,13 +89,14 @@ func TestCurrent(t *testing.T) {
 		"overdue:docs:gma":    "the last complete backup was 2 days ago",
 		"overdue:never:gma":   "no complete backup yet",
 		"stale:laptop-aaaaaa": "Laptop's last backup here was 4 days ago",
+		"storage":             "Data drive offline: A drive is missing: Expansion HDD (NAAB1). Syncthing",
 	} {
 		if !strings.Contains(byKey[key], want) {
 			t.Errorf("%s: %q", key, byKey[key])
 		}
 	}
 	doc.Capabilities.SyncHub, doc.Capabilities.BackupTarget = false, false
-	s.Results = nil
+	s.Results, s.Storage = nil, nil
 	if got := s.Current(context.Background()); len(got) != 0 {
 		t.Errorf("neither capability: %+v", got)
 	}

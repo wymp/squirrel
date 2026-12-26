@@ -28,6 +28,7 @@ import (
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
 	"github.com/wymp/squirrel/internal/version"
@@ -83,6 +84,8 @@ type Server struct {
 	Tunnel      *tunnel.Server
 	LocalURL    string
 	RelayStatus func() (hub string, up bool)
+	// Storage is the data pool, through the helper; nil where drives aren't managed.
+	Storage Storage
 }
 
 // Handler returns the dashboard's routes.
@@ -133,6 +136,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("GET /setup", s.requireLogin(http.HandlerFunc(s.setupPage)))
 	mux.Handle("POST /setup/role", s.requireLogin(http.HandlerFunc(s.setupRole)))
 	mux.Handle("POST /setup/finish", s.requireLogin(http.HandlerFunc(s.setupFinish)))
+	mux.Handle("GET /settings/storage", s.requireLogin(http.HandlerFunc(s.storagePage)))
+	mux.Handle("POST /settings/storage/prepare", s.requireLogin(http.HandlerFunc(s.prepareDrive)))
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/notifications", s.requireLogin(http.HandlerFunc(s.notificationsPage)))
@@ -145,7 +150,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":  func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy": describePolicy,
@@ -359,6 +364,10 @@ type pageData struct {
 	JobErr       string
 	History      []historyRow
 	BackupsState *reconcile.Result
+	// Storage.
+	Pool       *storage.Status
+	Drives     []storage.Drive
+	StorageErr string
 	// The setup wizard: its step, and where a shared form goes next.
 	Step string
 	Next string

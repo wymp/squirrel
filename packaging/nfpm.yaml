@@ -29,6 +29,10 @@ depends:
   - squirrel-caddy
   - squirrel-restic
   - squirrel-rest-server
+  # The data pool (S26, S28): LUKS2, LVM and ext4.
+  - cryptsetup-bin
+  - lvm2
+  - e2fsprogs
 
 contents:
   - src: bin/linux-${ARCH}/squirrel-manager
@@ -51,6 +55,8 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-backup.service
   - src: packaging/systemd/squirrel-maintenance.service
     dst: /usr/lib/systemd/system/squirrel-maintenance.service
+  - src: packaging/systemd/squirrel-storage.service
+    dst: /usr/lib/systemd/system/squirrel-storage.service
   - src: packaging/systemd/squirrel-helper.socket
     dst: /usr/lib/systemd/system/squirrel-helper.socket
   - src: packaging/systemd/squirrel-helper.service

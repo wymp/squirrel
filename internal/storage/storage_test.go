@@ -1,0 +1,309 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A unit with its SD card, an empty USB drive, a drive with a partition, one mounted elsewhere, and a laptop-style
+// disk whose LUKS volume is open (as the host's disk looks from a privileged container).
+const lsblkJSON = `{"blockdevices": [
+ {"name":"mmcblk0","path":"/dev/mmcblk0","type":"disk","size":31914983424,"model":null,"serial":"0x1234","tran":null,"ro":false,"fstype":null,"label":null,"uuid":null,"mountpoints":[null],
+  "children":[
+   {"name":"mmcblk0p1","path":"/dev/mmcblk0p1","type":"part","size":536870912,"ro":false,"fstype":"vfat","label":"bootfs","uuid":"A1","mountpoints":["/boot/firmware"]},
+   {"name":"mmcblk0p2","path":"/dev/mmcblk0p2","type":"part","size":31378112512,"ro":false,"fstype":"ext4","label":"rootfs","uuid":"B2","mountpoints":["/"]}]},
+ {"name":"sda","path":"/dev/sda","type":"disk","size":"2000398934016","model":"Expansion HDD   ","serial":"NAAB1","tran":"usb","ro":"0","fstype":null,"label":null,"uuid":null,"mountpoints":[null]},
+ {"name":"sdb","path":"/dev/sdb","type":"disk","size":1000204886016,"model":"Old","serial":"S2","tran":"usb","ro":false,"fstype":null,"label":null,"uuid":null,"mountpoints":[null],
+  "children":[{"name":"sdb1","path":"/dev/sdb1","type":"part","size":1000203837440,"ro":false,"fstype":"ntfs","label":"Photos","uuid":"C3","mountpoints":[null]}]},
+ {"name":"sdc","path":"/dev/sdc","type":"disk","size":500107862016,"model":"Stick","serial":"S3","tran":"usb","ro":false,"fstype":"exfat","label":null,"uuid":"D4","mountpoints":["/media/stick"]},
+ {"name":"nvme0n1","path":"/dev/nvme0n1","type":"disk","size":512110190592,"model":"Laptop","serial":"S4","tran":"nvme","ro":false,"fstype":null,"label":null,"uuid":null,"mountpoints":[null],
+  "children":[{"name":"nvme0n1p3","path":"/dev/nvme0n1p3","type":"part","size":511000000000,"ro":false,"fstype":"crypto_LUKS","label":null,"uuid":"E5","mountpoints":[null],
+   "children":[{"name":"root","path":"/dev/mapper/root","type":"crypt","size":510000000000,"ro":false,"fstype":"ext4","label":null,"uuid":"F6","mountpoints":[null]}]}]},
+ {"name":"sr0","path":"/dev/sr0","type":"rom","size":1073741312,"ro":true,"mountpoints":[null]},
+ {"name":"loop0","path":"/dev/loop0","type":"loop","size":314572800,"ro":false,"fstype":null,"mountpoints":[null]}
+]}`
+
+type fakeRun struct {
+	calls  []string
+	answer func(cmd string) (string, error)
+}
+
+func (f *fakeRun) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	cmd := strings.Join(append([]string{name}, args...), " ")
+	f.calls = append(f.calls, cmd)
+	if f.answer != nil {
+		out, err := f.answer(cmd)
+		return []byte(out), err
+	}
+	return nil, nil
+}
+
+func (f *fakeRun) ran(prefix string) bool {
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func testPool(t *testing.T, f *fakeRun) *Pool {
+	t.Helper()
+	dir := t.TempDir()
+	p := &Pool{Run: f, StateDir: filepath.Join(dir, "identity"), DataRoot: filepath.Join(dir, "data"),
+		MountInfo: filepath.Join(dir, "mountinfo"), CPUInfo: filepath.Join(dir, "cpuinfo"), TempDir: dir}
+	for _, d := range []string{p.StateDir, p.DataRoot} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(p.MountInfo, []byte("22 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n"), 0o644)
+	return p
+}
+
+func TestList(t *testing.T) {
+	f := &fakeRun{answer: func(string) (string, error) { return lsblkJSON, nil }}
+	p := testPool(t, f)
+	drives, err := p.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Drive{}
+	for _, d := range drives {
+		got[d.Path] = d
+	}
+	want := map[string]string{
+		"/dev/mmcblk0": DriveSystem, "/dev/sda": DriveEmpty, "/dev/sdb": DriveData, "/dev/sdc": DriveInUse, "/dev/nvme0n1": DriveInUse,
+	}
+	if len(got) != len(want) {
+		t.Errorf("drives %+v", drives)
+	}
+	for path, state := range want {
+		if got[path].State != state {
+			t.Errorf("%s: %q (%s), want %q", path, got[path].State, got[path].Detail, state)
+		}
+	}
+	if d := got["/dev/sda"]; d.Size != 2000398934016 || d.Model != "Expansion HDD" || d.Transport != "usb" || !d.Preparable() {
+		t.Errorf("sda %+v", d)
+	}
+	if d := got["/dev/sdb"]; d.Detail != "ntfs “Photos”" {
+		t.Errorf("sdb detail %q", d.Detail)
+	}
+	if d := got["/dev/sdc"]; d.Detail != "mounted at /media/stick" {
+		t.Errorf("sdc detail %q", d.Detail)
+	}
+	p.AllowLoop = true
+	drives, _ = p.List(context.Background())
+	if drives[len(drives)-1].Path != "/dev/loop0" {
+		t.Error("loop devices aren't offered when allowed")
+	}
+}
+
+func TestCipher(t *testing.T) {
+	p := testPool(t, &fakeRun{})
+	for _, tc := range []struct{ cpuinfo, want string }{
+		{"processor\t: 0\nFeatures\t: fp asimd evtstrm crc32 cpuid\n", "xchacha12,aes-adiantum-plain64"},         // Pi 4
+		{"processor\t: 0\nFeatures\t: fp asimd evtstrm aes pmull sha1 sha2 crc32\n", "aes-xts-plain64"},          // Pi 5
+		{"processor\t: 0\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sse2 aes avx\n", "aes-xts-plain64"}, // a PC
+		{"", "xchacha12,aes-adiantum-plain64"},
+	} {
+		os.WriteFile(p.CPUInfo, []byte(tc.cpuinfo), 0o644)
+		if got, _ := p.Cipher(); got != tc.want {
+			t.Errorf("%q: %s", tc.cpuinfo, got)
+		}
+	}
+}
+
+func prepareAnswers(cmd string) (string, error) {
+	switch {
+	case strings.HasPrefix(cmd, Lsblk):
+		return lsblkJSON, nil
+	case strings.HasPrefix(cmd, Cryptsetup+" luksUUID"):
+		return "9a8b7c6d-0000-4000-8000-000000000001\n", nil
+	case cmd == Systemctl+" is-active -- squirrel-syncthing.service":
+		return "active\n", nil
+	case strings.HasPrefix(cmd, Systemctl+" is-active"):
+		return "inactive\n", errors.New("exit status 3")
+	}
+	return "", nil
+}
+
+func TestPrepare(t *testing.T) {
+	f := &fakeRun{answer: prepareAnswers}
+	p := testPool(t, f)
+	os.WriteFile(p.CPUInfo, []byte("Features : fp asimd\n"), 0o644)
+	os.MkdirAll(filepath.Join(p.DataRoot, "sync", "Docs"), 0o755)
+	key := []byte("0123456789abcdef0123456789abcdef")
+	ctx := context.Background()
+
+	for _, dev := range []string{"/dev/mmcblk0", "/dev/sdc", "/dev/nvme0n1", "/dev/sdz", "sda", "/dev/sda; rm -rf /"} {
+		if _, err := p.Prepare(ctx, dev, "squirrel-0a1b2c3d", key); err == nil {
+			t.Errorf("prepared %s", dev)
+		}
+	}
+	if f.ran(Wipefs) {
+		t.Fatal("wiped a drive it refused")
+	}
+
+	st, err := p.Prepare(ctx, "/dev/sda", "squirrel-0a1b2c3d", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuid := "9a8b7c6d-0000-4000-8000-000000000001"
+	if len(st.Drives) != 1 || st.Drives[0].UUID != uuid || st.Drives[0].Cipher != "xchacha12,aes-adiantum-plain64" || st.Volume == "" {
+		t.Errorf("state %+v", st)
+	}
+	keyFile := filepath.Join(p.StateDir, KeyFile)
+	for _, want := range []string{
+		Wipefs + " --all -- /dev/sda",
+		Cryptsetup + " luksFormat --batch-mode --type luks2 --cipher xchacha12,aes-adiantum-plain64 --key-size 256 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --label squirrel-squirrel-0a1b2c3d --key-file " + keyFile + " -- /dev/sda",
+		Cryptsetup + " open --key-file " + keyFile + " -- /dev/sda squirrel-" + uuid,
+		LVM + " pvcreate --yes /dev/mapper/squirrel-" + uuid,
+		LVM + " vgcreate squirrel /dev/mapper/squirrel-" + uuid,
+		LVM + " lvcreate --yes --name data --extents 100%FREE squirrel",
+		Mkfs + " -q -F -m 0 -L squirrel-data /dev/squirrel/data",
+		Systemctl + " stop -- squirrel-syncthing.service",
+		Mount + " -o noatime /dev/squirrel/data " + p.TempDir + "/squirrel-volume-",
+		Cp + " -a -- " + p.DataRoot + "/. " + p.TempDir + "/squirrel-volume-",
+		Umount + " " + p.TempDir + "/squirrel-volume-",
+		Systemctl + " start " + Service,
+		Systemctl + " start --no-block squirrel-syncthing.service",
+	} {
+		if !f.ran(want) {
+			t.Errorf("didn't run %s\nran:\n%s", want, strings.Join(f.calls, "\n"))
+		}
+	}
+	if f.ran(Systemctl + " stop -- squirrel-rest-server") {
+		t.Error("stopped a service that wasn't running")
+	}
+	if fi, err := os.Stat(keyFile); err != nil || fi.Mode().Perm() != 0o400 {
+		t.Errorf("key file: %v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(keyFile); string(b) != string(key) {
+		t.Error("key file contents")
+	}
+	if entries, _ := os.ReadDir(p.DataRoot); len(entries) != 0 {
+		t.Errorf("the old copy is still there: %v", entries)
+	}
+	markers, _ := filepath.Glob(filepath.Join(p.TempDir, "squirrel-volume-*", Marker))
+	if len(markers) != 1 {
+		t.Fatalf("markers %v", markers)
+	}
+	if b, _ := os.ReadFile(markers[0]); !strings.Contains(string(b), st.Volume) {
+		t.Errorf("marker %s", b)
+	}
+	if loaded, _ := p.LoadState(); loaded == nil || loaded.Volume != st.Volume {
+		t.Errorf("saved state %+v", loaded)
+	}
+	if _, err := p.Prepare(ctx, "/dev/sdb", "squirrel-0a1b2c3d", key); !errors.Is(err, ErrPoolExists) {
+		t.Errorf("a second pool: %v", err)
+	}
+	// The pool's own drive shows as a member (by its LUKS UUID).
+	f.answer = func(cmd string) (string, error) {
+		return strings.Replace(lsblkJSON, `"fstype":null,"label":null,"uuid":null,"mountpoints":[null]},`,
+			`"fstype":"crypto_LUKS","label":"squirrel-squirrel-0a1b2c3d","uuid":"`+uuid+`","mountpoints":[null]},`, 1), nil
+	}
+	drives, _ := p.List(ctx)
+	for _, d := range drives {
+		if d.Path == "/dev/sda" && d.State != DriveMember {
+			t.Errorf("sda: %s", d.State)
+		}
+	}
+}
+
+func TestPrepareRollsBack(t *testing.T) {
+	f := &fakeRun{}
+	f.answer = func(cmd string) (string, error) {
+		if strings.HasPrefix(cmd, Mkfs) {
+			return "", errors.New("mkfs failed")
+		}
+		return prepareAnswers(cmd)
+	}
+	p := testPool(t, f)
+	if _, err := p.Prepare(context.Background(), "/dev/sda", "squirrel-0a1b2c3d", make([]byte, 32)); err == nil {
+		t.Fatal("no error")
+	}
+	if !f.ran(LVM+" vgchange --activate n squirrel") || !f.ran(Cryptsetup+" close squirrel-9a8b7c6d") {
+		t.Errorf("not rolled back:\n%s", strings.Join(f.calls, "\n"))
+	}
+	if st, _ := p.LoadState(); st != nil {
+		t.Error("state saved")
+	}
+}
+
+func TestPrepareRefusesMountedDataRoot(t *testing.T) {
+	f := &fakeRun{answer: prepareAnswers}
+	p := testPool(t, f)
+	os.WriteFile(p.MountInfo, []byte("30 22 8:17 / "+p.DataRoot+" rw - ext4 /dev/sdx1 rw\n"), 0o644)
+	if _, err := p.Prepare(context.Background(), "/dev/sda", "u", make([]byte, 32)); err == nil || !strings.Contains(err.Error(), "/dev/sdx1") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestUp(t *testing.T) {
+	present := true
+	f := &fakeRun{answer: func(cmd string) (string, error) {
+		if strings.HasPrefix(cmd, Blkid) {
+			if present {
+				return "/dev/sda\n", nil
+			}
+			return "", errors.New("exit status 2")
+		}
+		return "", nil
+	}}
+	p := testPool(t, f)
+	ctx := context.Background()
+	if err := p.Up(ctx); err == nil {
+		t.Error("up with no pool")
+	}
+	st := &State{Unit: "u1", Volume: "v1", Drives: []Member{{UUID: "uu-1", Model: "Expansion HDD", Serial: "NAAB1"}}}
+	p.saveState(st)
+
+	present = false
+	err := p.Up(ctx)
+	var missing *MissingError
+	if !errors.As(err, &missing) || !strings.Contains(err.Error(), "Expansion HDD (NAAB1)") {
+		t.Fatalf("missing drive: %v", err)
+	}
+	if f.ran(LVM) || f.ran(Mount) {
+		t.Error("activated or mounted with a drive missing")
+	}
+
+	present = true
+	f.calls = nil
+	// Mount "succeeds" but the fake mounts nothing, so the marker isn't there: refused and unmounted.
+	if err := p.Up(ctx); err == nil || !strings.Contains(err.Error(), "marker") {
+		t.Errorf("no marker: %v", err)
+	}
+	if !f.ran(Cryptsetup+" open --key-file "+filepath.Join(p.StateDir, KeyFile)+" -- /dev/sda squirrel-uu-1") ||
+		!f.ran(LVM+" vgchange --activate y --activationmode complete squirrel") || !f.ran(Umount+" "+p.DataRoot) {
+		t.Errorf("ran:\n%s", strings.Join(f.calls, "\n"))
+	}
+	// Someone else's volume is refused too; this unit's is accepted.
+	os.WriteFile(filepath.Join(p.DataRoot, Marker), []byte(`{"unit":"u2","volume":"v1"}`), 0o644)
+	if err := p.Up(ctx); err == nil {
+		t.Error("another unit's volume")
+	}
+	os.WriteFile(filepath.Join(p.DataRoot, Marker), []byte(`{"unit":"u1","volume":"v1","created":"2026-12-26T00:00:00Z"}`), 0o644)
+	if err := p.Up(ctx); err != nil {
+		t.Errorf("up: %v", err)
+	}
+
+	s, err := p.Status(ctx)
+	if err != nil || !s.Prepared || s.Mounted || len(s.Drives) != 1 || !s.Drives[0].Present || s.Problem != "the data volume isn't mounted" {
+		t.Errorf("status %+v %v", s, err)
+	}
+	os.WriteFile(p.MountInfo, []byte("30 22 253:2 / "+p.DataRoot+" rw,noatime - ext4 /dev/mapper/squirrel-data rw\n"), 0o644)
+	if s, _ := p.Status(ctx); !s.Mounted || s.Problem != "" || s.Size == 0 {
+		t.Errorf("mounted status %+v", s)
+	}
+	present = false
+	p.Wait = 0
+	if s, _ := p.Status(ctx); s.Drives[0].Present || !strings.Contains(s.Problem, "missing") {
+		t.Errorf("missing status %+v", s)
+	}
+}

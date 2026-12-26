@@ -31,3 +31,46 @@
     <button type="submit">Pair</button>
   </form>
 {{end}}
+
+{{define "storagecard"}}
+  {{if .StorageErr}}<p class="state bad">{{.StorageErr}}</p>
+  {{else if .Pool.Prepared}}
+  <p class="state{{if .Pool.Problem}} bad{{end}}">{{if .Pool.Problem}}Problem: {{.Pool.Problem}}. Syncthing, backups and the
+  backup target stay stopped until it's fixed: nothing is lost, and nothing is written to the SD card instead.{{else}}The data
+  volume is mounted: {{size .Pool.Free}} free of {{size .Pool.Size}}.{{end}}</p>
+  <table>
+    <tbody>
+    {{range .Pool.Drives}}
+      <tr{{if not .Present}} class="bad"{{end}}><td>{{.Describe}}</td><td>{{size .Size}}</td><td>{{if .Present}}connected{{else}}missing{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="hint">Every drive is encrypted with a key made from the unit key on your card: the unit unlocks it on its
+  own, and any Linux computer opens it with the card.</p>
+  {{else}}
+  <p class="hint">Your data lives on a drive, encrypted with a key made from the unit key on your card. The unit unlocks
+  it on its own when it starts; any Linux computer opens it with the card.</p>
+  {{$any := false}}{{range .Drives}}{{if .Preparable}}{{$any = true}}{{end}}{{end}}
+  {{if $any}}
+  <form method="post" action="/settings/storage/prepare">
+    {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
+    <fieldset class="choices">
+      <legend>The drive</legend>
+      {{range .Drives}}{{if .Preparable}}
+      <label><input type="radio" name="device" value="{{.Path}}" required>
+        <span><strong>{{if .Model}}{{.Model}}{{else}}{{.Path}}{{end}}</strong>, {{size .Size}}{{if .Transport}} ({{.Transport}}){{end}}{{if eq .State "data"}}.
+        It has data on it: {{.Detail}}.{{end}}</span></label>
+      {{end}}{{end}}
+    </fieldset>
+    <label><input type="checkbox" name="erase" value="yes" required class="inline"> Erase everything on it</label>
+    <label for="key_suffix">The last 4 characters of the unit key</label>
+    <input id="key_suffix" name="key_suffix" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
+    <p class="hint">It's inside your unit card. Keep the card: it's what opens the drive if this unit ever dies.</p>
+    <button type="submit">Erase and use this drive</button>
+  </form>
+  {{else}}
+  <p>No drive to use: plug one in, then reload this page.{{range .Drives}}{{if not .Preparable}}{{if ne .State "system"}}
+  {{if .Model}}{{.Model}}{{else}}{{.Path}}{{end}} is {{.Detail}}.{{end}}{{end}}{{end}}</p>
+  {{end}}
+  {{end}}
+{{end}}

@@ -170,17 +170,25 @@ failed. With no screen, this is the only way the owner can find out.
   drive 2 ─ LUKS2 ─ PV ─┼─ VG squirrel ─ LV data ─ ext4 ─ /srv/squirrel/data
   …                     ┘
   ```
-- The volume carries a **volume marker** (unit ID, volume ID, capabilities), checked before anything uses it.
+- The volume carries a **volume marker** (unit ID and volume ID), checked before it's mounted for use.
+- **How it comes up** (tasks 0020, 0022): `squirrel-storage.service` runs `squirrel-helper storage-up` at boot: it
+  unlocks each drive with the key on the SD card, activates the volume group only when every drive is there, checks
+  the marker and mounts the volume. Syncthing, rest-server, backups and maintenance require that service, so they
+  don't start without the volume; on a unit with no drive yet the service is skipped and they run without one. The
+  pool's record (its drives' LUKS UUIDs) is in the root-only identity directory.
 - **Mount safety (S07):** Syncthing, every backup job and rest-server declare a hard dependency on the mount
   (`RequiresMountsFor`), and also check the marker. LVM won't activate the volume with a drive missing, and squirrel
   never activates it degraded on its own, so a missing drive stops those services and raises an alert. It never
   looks like an empty folder.
 - **Encryption (S26):** every drive squirrel prepares, whatever the capabilities, since they can change later. The
   key is derived from the unit key and kept on the SD card, so the unit restarts unattended; any Linux computer opens
-  the drive with the unit key. Adiantum on Pi 3 and 4 (no AES instructions), AES-XTS on Pi 5 (task 0023).
+  the drive with the unit key ([docs/recovery.md](recovery.md)). Adiantum where the CPU has no AES instructions (Pi
+  3 and 4), AES-XTS where it does (Pi 5), until the benchmark in task 0023; PBKDF2 at its minimum, since the key is
+  random.
   Repositories are thus encrypted twice (restic's own encryption can't be turned off): negligible space, some CPU.
-- **Preparing a drive:** encrypt it, create the pool, format ext4 without the root-reserved blocks (pointless on a
-  data-only volume; 5% of the disk otherwise), and run a SMART health check.
+- **Preparing a drive:** after the owner types the unit key's last characters, erase it, encrypt it, create the pool,
+  format ext4 without the root-reserved blocks (pointless on a data-only volume; 5% of the disk otherwise), and move
+  whatever is already in the data directory onto it. A SMART health check is to come.
 - **Adding a drive:** the owner chooses **more space** (linear; losing any drive then loses the pool, and backups are
   the protection, which the dashboard says plainly) or **protect against a drive failure** (an LVM RAID1 mirror; the
   new drive must be at least as big). Both grow online.
@@ -198,7 +206,7 @@ Layout on the drive:
 
 ```
 /srv/squirrel/data/
-  .squirrel-volume        marker: unit ID, volume ID, capabilities
+  .squirrel-volume        marker: unit ID, volume ID
   sync/                   sync hub: default parent for Syncthing folders (each folder has its own .stfolder)
   restic/<source ID>/     backup target: one repository per source (S20)
 ```

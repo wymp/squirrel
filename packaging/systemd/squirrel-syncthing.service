@@ -5,6 +5,8 @@ After=network-online.target squirrel-firstboot.service
 Wants=network-online.target
 # The data volume must be mounted first; task 0022 makes this a full guard. Syncthing's own folder markers already
 # stop a folder whose drive is missing.
+Requires=squirrel-storage.service
+After=squirrel-storage.service
 RequiresMountsFor=/srv/squirrel/data
 
 [Service]

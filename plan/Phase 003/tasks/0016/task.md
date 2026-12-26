@@ -1,6 +1,6 @@
 # 0016 - Setup wizard
 
-**Status:** In progress (the wizard's web steps work; the network and drive steps wait on 0015 and 0020)  
+**Status:** In progress (the wizard's web steps work, the drive included; the network step waits on 0015)  
 **Phase:** Phase 003 - Setup mode  
 **Depends on:** [0015 - Setup network and captive portal](<../0015/task.md>), [0011 - Configuration document and reconciler framework](<../../../Phase 002/tasks/0011/task.md>)
 
@@ -34,5 +34,7 @@ Each capability combination can be set up end to end from a phone, writing only 
   change what the unit is for.
 - **Verified:** unit tests (the whole walk for a target-only unit, a hub's public-address step with an error, an
   outside `next` ignored, finishing without a role refused); the pages checked at a phone's width in a browser.
-- **Left:** the network step (Wi-Fi scan and choice, Ethernet detected: needs 0015's helper operations), the drive
-  step (0020, 0021), leaving setup mode for the real network (§4), and showing which local address and port to forward.
+- **The drive step** (with 0020): after choosing what the unit is for, the same form as Settings → Storage: pick a
+  drive, confirm erasing it, type the unit key's last characters.
+- **Left:** the network step (Wi-Fi scan and choice, Ethernet detected: needs 0015's helper operations), adopting an
+  existing drive (0021), leaving setup mode for the real network (§4), and showing which local address and port to forward.

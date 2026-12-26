@@ -1,0 +1,716 @@
+// Package storage manages a unit's data pool (decisions S26 and S28, tasks 0020, 0022 and 0023): every drive is
+// LUKS2-encrypted with a key derived from the unit key, and is an LVM physical volume in the unit's volume group,
+// whose one logical volume holds the ext4 filesystem mounted at /srv/squirrel/data.
+//
+// It runs as root, in squirrel-helper: listing drives, preparing the first one, and bringing the pool up at boot
+// (squirrel-storage.service, which the services that use the volume require). Commands run by absolute path with fixed
+// arguments, never through a shell.
+package storage
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Runner runs a program with fixed arguments (helper.Runner).
+type Runner interface {
+	Run(ctx context.Context, name string, args ...string) ([]byte, error)
+}
+
+// Names and paths.
+const (
+	VG         = "squirrel"
+	LV         = "data"
+	DataRoot   = "/srv/squirrel/data"
+	Marker     = ".squirrel-volume"
+	StateFile  = "storage.json" // in the identity directory, root-only
+	KeyFile    = "drive.key"    // the derived drive key, raw, root-only (S26: unattended unlock)
+	Service    = "squirrel-storage.service"
+	labelStart = "squirrel-"
+
+	Lsblk      = "/usr/bin/lsblk"
+	Blkid      = "/usr/sbin/blkid"
+	Wipefs     = "/usr/sbin/wipefs"
+	Cryptsetup = "/usr/sbin/cryptsetup"
+	LVM        = "/usr/sbin/lvm"
+	Mkfs       = "/usr/sbin/mkfs.ext4"
+	Mount      = "/usr/bin/mount"
+	Umount     = "/usr/bin/umount"
+	Cp         = "/usr/bin/cp"
+	Systemctl  = "/usr/bin/systemctl"
+)
+
+// Services that use the data volume, stopped while it's prepared and started again after.
+var Services = []string{"squirrel-syncthing.service", "squirrel-rest-server.service", "squirrel-backup.service", "squirrel-maintenance.service"}
+
+// Pool is the unit's storage, and where its state lives. Tests point the paths at temporary directories.
+type Pool struct {
+	Run       Runner
+	StateDir  string // /var/lib/squirrel/identity
+	DataRoot  string // /srv/squirrel/data
+	MountInfo string // the system's mounts: /proc/1/mountinfo, since the helper has a mount namespace of its own
+	// SystemRoot is the system's view of the filesystem, for reading the mounted volume from the helper's own
+	// namespace: /proc/1/root ("" in tests).
+	SystemRoot string
+	CPUInfo    string        // /proc/cpuinfo
+	TempDir    string        // where a new volume is mounted while existing data is copied onto it ("" = os.TempDir)
+	AllowLoop  bool          // offer loop devices (tests in containers)
+	Wait       time.Duration // how long Up waits for drives to appear (USB drives enumerate slowly)
+}
+
+// NewPool returns the pool at the standard paths.
+func NewPool(run Runner, stateDir string) *Pool {
+	return &Pool{Run: run, StateDir: stateDir, DataRoot: DataRoot, MountInfo: "/proc/1/mountinfo", SystemRoot: "/proc/1/root", CPUInfo: "/proc/cpuinfo", Wait: 90 * time.Second}
+}
+
+// State is the pool's record: which drives are in it.
+type State struct {
+	Unit    string    `json:"unit"`
+	Volume  string    `json:"volume"`
+	Created time.Time `json:"created"`
+	Drives  []Member  `json:"drives"`
+}
+
+// Member is a drive in the pool, known by its LUKS header's UUID.
+type Member struct {
+	UUID   string    `json:"uuid"`
+	Model  string    `json:"model,omitempty"`
+	Serial string    `json:"serial,omitempty"`
+	Size   int64     `json:"size"`
+	Cipher string    `json:"cipher"`
+	Added  time.Time `json:"added"`
+}
+
+// MapperName is the unlocked drive's device-mapper name.
+func (m Member) MapperName() string { return labelStart + m.UUID }
+
+// Drive states in a listing.
+const (
+	DriveEmpty  = "empty"  // nothing on it
+	DriveData   = "data"   // partitions or a filesystem: preparing it erases them
+	DriveInUse  = "in-use" // mounted or open: not offered
+	DriveSystem = "system" // the SD card or whatever holds the system
+	DriveMember = "member" // already in this unit's pool
+)
+
+// Drive is a disk attached to the unit.
+type Drive struct {
+	Path      string `json:"path"`
+	Model     string `json:"model,omitempty"`
+	Serial    string `json:"serial,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Size      int64  `json:"size"`
+	State     string `json:"state"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+// Preparable reports whether the drive may be erased and added.
+func (d Drive) Preparable() bool { return d.State == DriveEmpty || d.State == DriveData }
+
+// LoadState reads the pool's record; a unit with no pool has none (nil, nil).
+func (p *Pool) LoadState() (*State, error) {
+	data, err := os.ReadFile(filepath.Join(p.StateDir, StateFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s State
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("storage: %s: %w", StateFile, err)
+	}
+	return &s, nil
+}
+
+func (p *Pool) saveState(s *State) error {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(p.StateDir, StateFile), append(data, '\n'), 0o600)
+}
+
+func writeFile(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-"+filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// lsblk's JSON, which has printed booleans and sizes both as JSON values and as strings across versions.
+type blockDev struct {
+	Name        string     `json:"name"`
+	Path        string     `json:"path"`
+	Type        string     `json:"type"`
+	Size        flexInt    `json:"size"`
+	Model       *string    `json:"model"`
+	Serial      *string    `json:"serial"`
+	Tran        *string    `json:"tran"`
+	RO          flexBool   `json:"ro"`
+	FSType      *string    `json:"fstype"`
+	Label       *string    `json:"label"`
+	UUID        *string    `json:"uuid"`
+	Mountpoints []*string  `json:"mountpoints"`
+	Children    []blockDev `json:"children"`
+}
+
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `"`)
+	*b = s == "true" || s == "1"
+	return nil
+}
+
+type flexInt int64
+
+func (n *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `"`)
+	if s == "null" || s == "" {
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	*n = flexInt(v)
+	return err
+}
+
+func str(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
+}
+
+var systemMounts = map[string]bool{"/": true, "/boot": true, "/boot/firmware": true, "[SWAP]": true}
+
+// List returns the attached disks and what each holds.
+func (p *Pool) List(ctx context.Context) ([]Drive, error) {
+	out, err := p.Run.Run(ctx, Lsblk, "--json", "--bytes", "--tree", "--output", "NAME,PATH,TYPE,SIZE,MODEL,SERIAL,TRAN,RO,FSTYPE,LABEL,UUID,MOUNTPOINTS")
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Devices []blockDev `json:"blockdevices"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return nil, fmt.Errorf("storage: lsblk: %w", err)
+	}
+	st, err := p.LoadState()
+	if err != nil {
+		return nil, err
+	}
+	members := map[string]bool{}
+	if st != nil {
+		for _, m := range st.Drives {
+			members[m.UUID] = true
+		}
+	}
+	var drives []Drive
+	for _, d := range doc.Devices {
+		if bool(d.RO) || d.Size <= 0 || !(d.Type == "disk" || (p.AllowLoop && d.Type == "loop")) {
+			continue
+		}
+		drive := Drive{Path: d.Path, Model: str(d.Model), Serial: str(d.Serial), Transport: str(d.Tran), Size: int64(d.Size)}
+		drive.State, drive.Detail = classify(d, members)
+		drives = append(drives, drive)
+	}
+	return drives, nil
+}
+
+func classify(d blockDev, members map[string]bool) (state, detail string) {
+	if str(d.FSType) == "crypto_LUKS" && members[str(d.UUID)] {
+		return DriveMember, ""
+	}
+	var mounts []string
+	stacked := false
+	var walk func(b blockDev, top bool)
+	walk = func(b blockDev, top bool) {
+		for _, m := range b.Mountpoints {
+			if m != nil && *m != "" {
+				mounts = append(mounts, *m)
+			}
+		}
+		if !top && b.Type != "part" {
+			stacked = true // an open LUKS device, an LVM volume, a RAID member: something's using it
+		}
+		for _, c := range b.Children {
+			walk(c, false)
+		}
+	}
+	walk(d, true)
+	for _, m := range mounts {
+		if systemMounts[m] {
+			return DriveSystem, "holds the system"
+		}
+	}
+	if len(mounts) > 0 {
+		return DriveInUse, "mounted at " + strings.Join(mounts, ", ")
+	}
+	if stacked {
+		return DriveInUse, "in use by another volume"
+	}
+	var what []string
+	describe := func(b blockDev) {
+		if fs := str(b.FSType); fs != "" {
+			if l := str(b.Label); l != "" {
+				fs += " “" + l + "”"
+			}
+			what = append(what, fs)
+		}
+	}
+	describe(d)
+	for _, c := range d.Children {
+		describe(c)
+	}
+	if len(what) > 0 {
+		return DriveData, strings.Join(what, ", ")
+	}
+	if len(d.Children) > 0 {
+		return DriveData, fmt.Sprintf("%d partition%s", len(d.Children), plural(len(d.Children)))
+	}
+	return DriveEmpty, ""
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// Cipher is the LUKS cipher and key size for this board (S26): AES-XTS where the CPU has AES instructions (a Pi 5,
+// most PCs), Adiantum where it doesn't (a Pi 3 or 4), which is several times faster there.
+func (p *Pool) Cipher() (cipher string, keyBits int) {
+	if data, err := os.ReadFile(p.CPUInfo); err == nil {
+		sc := bufio.NewScanner(bytes.NewReader(data))
+		for sc.Scan() {
+			name, value, ok := strings.Cut(sc.Text(), ":")
+			name = strings.TrimSpace(name)
+			if ok && (name == "flags" || name == "Features") && hasWord(value, "aes") {
+				return "aes-xts-plain64", 512
+			}
+		}
+	}
+	return "xchacha12,aes-adiantum-plain64", 256
+}
+
+func hasWord(s, w string) bool {
+	for _, f := range strings.Fields(s) {
+		if f == w {
+			return true
+		}
+	}
+	return false
+}
+
+var devicePath = regexp.MustCompile(`^/dev/[a-z][a-z0-9]{1,31}$`)
+
+// ValidDevice reports whether path looks like a whole-disk device name (checked again against the listing).
+func ValidDevice(path string) bool { return devicePath.MatchString(path) }
+
+// ErrPoolExists is returned when preparing a first drive on a unit that already has a pool.
+var ErrPoolExists = errors.New("storage: this unit already has a data pool")
+
+// Prepare erases the drive at path and makes it the unit's pool: LUKS2 with the drive key, an LVM physical volume in
+// a new volume group, one logical volume, ext4 without reserved blocks, and the volume marker. Whatever was already in
+// the data directory (folders and repositories made before there was a drive) is moved onto it. Then the pool comes
+// up through squirrel-storage.service, and the services that use it start again.
+func (p *Pool) Prepare(ctx context.Context, path, unitID string, key []byte) (st *State, err error) {
+	if !ValidDevice(path) {
+		return nil, fmt.Errorf("storage: %q isn't a drive", path)
+	}
+	if st, err := p.LoadState(); err != nil {
+		return nil, err
+	} else if st != nil {
+		return nil, ErrPoolExists
+	}
+	drives, err := p.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var drive *Drive
+	for i := range drives {
+		if drives[i].Path == path {
+			drive = &drives[i]
+		}
+	}
+	switch {
+	case drive == nil:
+		return nil, fmt.Errorf("storage: no drive at %s", path)
+	case !drive.Preparable():
+		return nil, fmt.Errorf("storage: %s can't be used: %s", path, strings.TrimSpace(drive.State+" "+drive.Detail))
+	}
+	if mounted, err := p.mounted(); err != nil {
+		return nil, err
+	} else if mounted != "" {
+		return nil, fmt.Errorf("storage: %s already has %s mounted on it", p.DataRoot, mounted)
+	}
+	keyFile := filepath.Join(p.StateDir, KeyFile)
+	if err := writeFile(keyFile, key, 0o400); err != nil {
+		return nil, err
+	}
+	cipher, bits := p.Cipher()
+	run := func(name string, args ...string) (string, error) {
+		out, err := p.Run.Run(ctx, name, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	if _, err := run(Wipefs, "--all", "--", path); err != nil {
+		return nil, err
+	}
+	// The key is 256 random bits, so a slow key-derivation function adds nothing: PBKDF2 at its minimum keeps
+	// unlocking quick, and within a Pi 3's memory (argon2's default wants up to 1 GiB).
+	if _, err := run(Cryptsetup, "luksFormat", "--batch-mode", "--type", "luks2", "--cipher", cipher, "--key-size", strconv.Itoa(bits),
+		"--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", "--label", labelStart+unitID, "--key-file", keyFile, "--", path); err != nil {
+		return nil, err
+	}
+	uuid, err := run(Cryptsetup, "luksUUID", "--", path)
+	if err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			// Leave the drive closed, so it can be prepared again (it then shows as holding a LUKS volume).
+			_, _ = p.Run.Run(context.WithoutCancel(ctx), LVM, "vgchange", "--activate", "n", VG)
+			_, _ = p.Run.Run(context.WithoutCancel(ctx), Cryptsetup, "close", labelStart+uuid)
+		}
+	}()
+	m := Member{UUID: uuid, Model: drive.Model, Serial: drive.Serial, Size: drive.Size, Cipher: cipher, Added: time.Now().UTC().Truncate(time.Second)}
+	mapper := "/dev/mapper/" + m.MapperName()
+	lvPath := "/dev/" + VG + "/" + LV
+	steps := [][]string{
+		{Cryptsetup, "open", "--key-file", keyFile, "--", path, m.MapperName()},
+		{LVM, "pvcreate", "--yes", mapper},
+		{LVM, "vgcreate", VG, mapper},
+		{LVM, "lvcreate", "--yes", "--name", LV, "--extents", "100%FREE", VG},
+		{Mkfs, "-q", "-F", "-m", "0", "-L", "squirrel-data", lvPath},
+	}
+	for _, s := range steps {
+		if _, err := run(s[0], s[1:]...); err != nil {
+			return nil, err
+		}
+	}
+	vol := make([]byte, 8)
+	if _, err := rand.Read(vol); err != nil {
+		return nil, err
+	}
+	st = &State{Unit: unitID, Volume: hex.EncodeToString(vol), Created: m.Added, Drives: []Member{m}}
+
+	// Mount it privately (the helper has its own mount namespace), write the marker, and move what's in the data
+	// directory onto it with the services that use it stopped.
+	stopped, err := p.stopServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp(p.TempDir, "squirrel-volume-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp)
+	if _, err := run(Mount, "-o", "noatime", lvPath, tmp); err != nil {
+		return nil, err
+	}
+	err = p.fill(ctx, tmp, st)
+	if _, uerr := run(Umount, tmp); err == nil {
+		err = uerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := p.saveState(st); err != nil {
+		return nil, err
+	}
+	committed = true
+	if err := clearDir(p.DataRoot); err != nil {
+		return nil, fmt.Errorf("storage: the data was copied onto the drive, but clearing the old copy failed: %w", err)
+	}
+	// systemd mounts it, in the system's namespace, and the services that need it follow.
+	if _, err := run(Systemctl, "start", Service); err != nil {
+		return nil, err
+	}
+	for _, s := range stopped {
+		if _, err := run(Systemctl, "start", "--no-block", s); err != nil {
+			return nil, err
+		}
+	}
+	return st, nil
+}
+
+func (p *Pool) fill(ctx context.Context, root string, st *State) error {
+	marker, err := json.MarshalIndent(struct {
+		Unit    string    `json:"unit"`
+		Volume  string    `json:"volume"`
+		Created time.Time `json:"created"`
+	}{st.Unit, st.Volume, st.Created}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root, Marker), append(marker, '\n'), 0o644); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(p.DataRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return os.MkdirAll(p.DataRoot, 0o755)
+	}
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	// cp -a keeps owners, modes, times, hard links, ACLs and extended attributes.
+	_, err = p.Run.Run(ctx, Cp, "-a", "--", p.DataRoot+"/.", root+"/")
+	return err
+}
+
+func clearDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pool) stopServices(ctx context.Context) ([]string, error) {
+	var stopped []string
+	for _, s := range Services {
+		out, _ := p.Run.Run(ctx, Systemctl, "is-active", "--", s)
+		if strings.TrimSpace(string(out)) != "active" {
+			continue
+		}
+		if _, err := p.Run.Run(ctx, Systemctl, "stop", "--", s); err != nil {
+			return nil, err
+		}
+		stopped = append(stopped, s)
+	}
+	return stopped, nil
+}
+
+// mounted returns what's mounted at the data directory, or "".
+func (p *Pool) mounted() (string, error) {
+	data, err := os.ReadFile(p.MountInfo)
+	if err != nil {
+		return "", err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	for sc.Scan() {
+		// id parent major:minor root mountpoint options [optional...] - fstype source superoptions
+		f := strings.Fields(sc.Text())
+		if len(f) < 5 || unescapeMount(f[4]) != p.DataRoot {
+			continue
+		}
+		for i, x := range f {
+			if x == "-" && i+2 < len(f) {
+				return unescapeMount(f[i+2]), nil
+			}
+		}
+		return "a volume", nil
+	}
+	return "", sc.Err()
+}
+
+func unescapeMount(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// MissingError lists pool drives that aren't attached.
+type MissingError struct{ Drives []Member }
+
+func (e *MissingError) Error() string {
+	var names []string
+	for _, m := range e.Drives {
+		names = append(names, m.Describe())
+	}
+	return "storage: drive missing: " + strings.Join(names, ", ") + " (the data volume stays offline until it's back)"
+}
+
+// Describe names a drive for people.
+func (m Member) Describe() string {
+	switch {
+	case m.Model != "" && m.Serial != "":
+		return m.Model + " (" + m.Serial + ")"
+	case m.Model != "":
+		return m.Model
+	}
+	return m.UUID
+}
+
+// Up brings the pool online (squirrel-storage.service, at boot): it unlocks every drive, activates the volume group
+// only if all of them are there (never degraded on its own, S07, S28), checks the volume marker, and mounts the
+// volume. It's idempotent.
+func (p *Pool) Up(ctx context.Context) error {
+	st, err := p.LoadState()
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return errors.New("storage: this unit has no data pool")
+	}
+	keyFile := filepath.Join(p.StateDir, KeyFile)
+	deadline := time.Now().Add(p.Wait)
+	var missing []Member
+	for _, m := range st.Drives {
+		dev, err := p.findDrive(ctx, m.UUID, deadline)
+		if err != nil {
+			missing = append(missing, m)
+			continue
+		}
+		if _, err := os.Stat("/dev/mapper/" + m.MapperName()); err == nil {
+			continue // already unlocked
+		}
+		if _, err := p.Run.Run(ctx, Cryptsetup, "open", "--key-file", keyFile, "--", dev, m.MapperName()); err != nil {
+			return err
+		}
+	}
+	if len(missing) > 0 {
+		return &MissingError{Drives: missing}
+	}
+	if _, err := p.Run.Run(ctx, LVM, "vgchange", "--activate", "y", "--activationmode", "complete", VG); err != nil {
+		return err
+	}
+	if m, err := p.mounted(); err != nil {
+		return err
+	} else if m != "" {
+		return p.checkMarker(st)
+	}
+	if err := os.MkdirAll(p.DataRoot, 0o755); err != nil {
+		return err
+	}
+	if _, err := p.Run.Run(ctx, Mount, "-o", "noatime", "/dev/"+VG+"/"+LV, p.DataRoot); err != nil {
+		return err
+	}
+	if err := p.checkMarker(st); err != nil {
+		_, _ = p.Run.Run(ctx, Umount, p.DataRoot)
+		return err
+	}
+	return nil
+}
+
+func (p *Pool) findDrive(ctx context.Context, uuid string, deadline time.Time) (string, error) {
+	for {
+		out, err := p.Run.Run(ctx, Blkid, "--uuid", uuid)
+		if dev := strings.TrimSpace(string(out)); err == nil && dev != "" {
+			return dev, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("storage: no drive with UUID %s", uuid)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (p *Pool) checkMarker(st *State) error {
+	data, err := os.ReadFile(p.SystemRoot + filepath.Join(p.DataRoot, Marker))
+	if err != nil {
+		return fmt.Errorf("storage: the data volume has no marker: %w", err)
+	}
+	var m struct{ Unit, Volume string }
+	if err := json.Unmarshal(data, &m); err != nil || m.Unit != st.Unit || m.Volume != st.Volume {
+		return fmt.Errorf("storage: the mounted volume isn't this unit's (marker %s/%s, want %s/%s)", m.Unit, m.Volume, st.Unit, st.Volume)
+	}
+	return nil
+}
+
+// Status is the pool's state for the dashboard.
+type Status struct {
+	Prepared bool           `json:"prepared"`
+	Mounted  bool           `json:"mounted"`
+	Volume   string         `json:"volume,omitempty"`
+	Drives   []MemberStatus `json:"drives,omitempty"`
+	Size     int64          `json:"size,omitempty"`
+	Free     int64          `json:"free,omitempty"`
+	Problem  string         `json:"problem,omitempty"`
+}
+
+// MemberStatus is one pool drive's state.
+type MemberStatus struct {
+	Member
+	Present bool   `json:"present"`
+	Device  string `json:"device,omitempty"`
+}
+
+// Status reports the pool's drives, whether its volume is mounted, and its space.
+func (p *Pool) Status(ctx context.Context) (*Status, error) {
+	st, err := p.LoadState()
+	if err != nil || st == nil {
+		return &Status{}, err
+	}
+	s := &Status{Prepared: true, Volume: st.Volume}
+	for _, m := range st.Drives {
+		ms := MemberStatus{Member: m}
+		if dev, err := p.findDrive(ctx, m.UUID, time.Time{}); err == nil {
+			ms.Present, ms.Device = true, dev
+		} else {
+			s.Problem = "a drive is missing: " + m.Describe()
+		}
+		s.Drives = append(s.Drives, ms)
+	}
+	if mounted, err := p.mounted(); err == nil && mounted != "" {
+		if err := p.checkMarker(st); err != nil {
+			s.Problem = err.Error()
+		} else {
+			s.Mounted = true
+			var fs syscall.Statfs_t
+			if syscall.Statfs(p.SystemRoot+p.DataRoot, &fs) == nil {
+				s.Size, s.Free = int64(fs.Blocks)*int64(fs.Bsize), int64(fs.Bavail)*int64(fs.Bsize)
+			}
+		}
+	} else if s.Problem == "" {
+		s.Problem = "the data volume isn't mounted"
+	}
+	return s, nil
+}

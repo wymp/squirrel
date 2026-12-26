@@ -2,6 +2,8 @@
 Description=Squirrel: maintain the backup target's repositories (task 0042)
 Documentation=https://github.com/wymp/squirrel
 After=squirrel-firstboot.service
+Requires=squirrel-storage.service
+After=squirrel-storage.service
 RequiresMountsFor=/srv/squirrel/data
 # squirrel-manager writes the job and starts this service, daily and on "Run maintenance now". Starting it while it
 # runs does nothing, so passes never overlap; restic's locks keep a pass and a source's backup apart.

@@ -3,6 +3,8 @@ Description=Squirrel: back up the hub's folders (task 0035)
 Documentation=https://github.com/wymp/squirrel
 After=network-online.target squirrel-firstboot.service
 Wants=network-online.target
+Requires=squirrel-storage.service
+After=squirrel-storage.service
 RequiresMountsFor=/srv/squirrel/data
 # squirrel-manager writes the job and starts this service, daily and on "Back up now". Starting it while it runs
 # does nothing, so runs never overlap.

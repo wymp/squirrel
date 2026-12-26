@@ -15,6 +15,7 @@ import (
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
 )
 
@@ -36,6 +37,7 @@ type Sources struct {
 	TargetStatus func() map[string]target.SourceStatus
 	Maintenance  func() (*maintain.State, error)
 	Results      func() (map[string]reconcile.Result, int)
+	Storage      func(ctx context.Context) (*storage.Status, error)
 	Now          func() time.Time
 }
 
@@ -145,6 +147,14 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 		}
 	}
 
+	// The data pool: a drive missing, or the volume not mounted (S07, task 0022). A minute's grace covers a restart.
+	if s.Storage != nil {
+		if st, err := s.Storage(ctx); err == nil && st.Prepared && st.Problem != "" {
+			add(notify.Alert{Key: "storage", Title: "Data drive offline", Message: capitalize(st.Problem) +
+				". Syncthing, backups and the backup target are stopped until it's back.", Grace: time.Minute})
+		}
+	}
+
 	// Reconcilers that keep failing.
 	if s.Results != nil {
 		results, _ := s.Results()
@@ -234,4 +244,11 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 		msg += "; no notification channel set up"
 	}
 	return reconcile.Outcome{Message: msg}, nil
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

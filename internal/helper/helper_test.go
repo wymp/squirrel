@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/storage"
 )
 
 type fakeRunner struct {
@@ -402,5 +403,42 @@ func TestCheckSetupCode(t *testing.T) {
 	}
 	if strings.Contains(h.auditLog(), code) || strings.Contains(h.auditLog(), strings.ReplaceAll(code, "-", "")) {
 		t.Error("setup code in the audit log")
+	}
+}
+
+func TestStoragePrepareNeedsTheKey(t *testing.T) {
+	h := start(t, me())
+	h.env.IdentityDir = filepath.Join(filepath.Dir(h.env.BootDir), "identity")
+	b, err := provision.New(time.Now(), provision.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := b.Marshal()
+	os.MkdirAll(h.env.IdentityDir, 0o700)
+	os.WriteFile(filepath.Join(h.env.IdentityDir, provision.StateFile), data, 0o600)
+	k, _ := b.Key()
+	h.env.Storage = storage.NewPool(h.runner, h.env.IdentityDir)
+	h.runner.out = `{"blockdevices": []}`
+	suffix := k.Suffix(KeySuffixLen)
+	wrong := "0000"
+	if suffix == wrong {
+		wrong = "1111"
+	}
+	for _, tc := range []struct {
+		args PrepareArgs
+		want string
+	}{
+		{PrepareArgs{Device: "/dev/sda", KeySuffix: wrong}, "aren't the last characters"},
+		{PrepareArgs{Device: "/dev/sda", KeySuffix: "12"}, "last 4 characters"},
+		{PrepareArgs{Device: "/dev/../etc", KeySuffix: suffix}, "isn't a drive"},
+		// The right characters get as far as the drive listing, which has no such drive.
+		{PrepareArgs{Device: "/dev/sda", KeySuffix: strings.ToLower(suffix)}, "no drive at /dev/sda"},
+	} {
+		if err := call(t, h, "storage.prepare", tc.args, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%+v: %v", tc.args, err)
+		}
+	}
+	if strings.Contains(h.auditLog(), suffix) {
+		t.Error("the key's characters in the audit log")
 	}
 }

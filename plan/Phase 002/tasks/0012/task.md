@@ -32,5 +32,8 @@ The manager runs as its own user, and every privileged action in the codebase go
   tricks, other services), redaction, panics, exclusivity and timeouts. Under systemd in a container, the manager's
   user reached the helper from a sandbox like the manager's (`ProtectSystem=strict`), `nobody` was refused by the
   socket's permissions, and the journal held the audit trail. `test/apt-e2e.sh` checks the same after installing.
+- **Storage (2026-12-26, tasks 0020 and 0022):** `storage.list`, `storage.status` and `storage.prepare` (which needs
+  the unit key's last characters, redacted in the audit log), and `squirrel-helper storage-up` for
+  `squirrel-storage.service`. Without udev (a container) commands get `DM_DISABLE_UDEV=1`.
 - **Left:** the manager has no privileged actions yet. Each task that adds one adds a helper operation; "done when"
   is checked again as they land.

@@ -83,6 +83,7 @@ func main() {
 	}
 	helperClient := &helper.Client{Socket: *helperSocket}
 	services := helper.Services{Client: helperClient}
+	drives := helper.Storage{Client: helperClient}
 	targetRec := &target.Reconciler{
 		Config:   store.Get,
 		Secrets:  secrets,
@@ -126,6 +127,7 @@ func main() {
 		TargetStatus: targetRec.Status,
 		Maintenance:  maintenance.State,
 		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
+		Storage:      drives.Status,
 	}}
 	runner = reconcile.NewRunner(*interval,
 		&syncthing.Reconciler{
@@ -177,6 +179,7 @@ func main() {
 		Pairing:      &pairing.Hub{},
 		Alerts:       tracker,
 		Tunnel:       tunnels,
+		Storage:      drives,
 		LocalURL:     "http://" + *listen,
 		RelayStatus:  relays.TargetConnected,
 		History: func(n int) ([]backup.Result, error) {

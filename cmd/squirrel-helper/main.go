@@ -21,6 +21,7 @@ import (
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/version"
 )
@@ -38,10 +39,22 @@ Usage:
   squirrel-helper syncthing-prepare
         Before Syncthing starts (squirrel-syncthing.service): install the unit's Syncthing identity, create its
         configuration the first time, and make the sync directory on the data volume.
+  squirrel-helper storage-up
+        Bring the data pool online (squirrel-storage.service): unlock its drives with the key on the SD card, activate
+        the volume group only if every drive is there, check the volume's marker, and mount it at /srv/squirrel/data.
   squirrel-helper call OP [ARGS-JSON]
         Send one request to the running helper and print the result (for maintainers and tests).
   squirrel-helper version
 `
+
+const identityDir = "/var/lib/squirrel/identity"
+
+// pool is the unit's storage. SQUIRREL_STORAGE_ALLOW_LOOP=1 (a drop-in, in tests) offers loop devices as drives.
+func pool() *storage.Pool {
+	p := storage.NewPool(helper.ExecRunner{}, identityDir)
+	p.AllowLoop = os.Getenv("SQUIRREL_STORAGE_ALLOW_LOOP") == "1"
+	return p
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -103,7 +116,7 @@ func run(args []string) error {
 	case "syncthing-prepare":
 		changed, err := syncthing.Prepare(syncthing.PrepareOptions{
 			Home:        syncthing.Home,
-			IdentityDir: "/var/lib/squirrel/identity",
+			IdentityDir: identityDir,
 			DataRoot:    syncthing.DataRoot,
 			User:        syncthing.User,
 			Binary:      syncthing.Binary,
@@ -112,6 +125,14 @@ func run(args []string) error {
 			fmt.Println("syncthing: prepared")
 		}
 		return err
+	case "storage-up":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := pool().Up(ctx); err != nil {
+			return err
+		}
+		fmt.Println("storage: the data volume is mounted at", storage.DataRoot)
+		return nil
 	case "call":
 		if len(args) < 2 || len(args) > 3 {
 			return errors.New("usage: squirrel-helper call OP [ARGS-JSON]")
@@ -167,7 +188,7 @@ func serve(args []string) error {
 			return err
 		}
 	}
-	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run", IdentityDir: "/var/lib/squirrel/identity"}
+	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run", IdentityDir: identityDir, Storage: pool()}
 	srv, err := helper.NewServer(helper.Ops(env), allowed, audit)
 	if err != nil {
 		return err

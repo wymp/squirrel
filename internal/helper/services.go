@@ -1,6 +1,10 @@
 package helper
 
-import "context"
+import (
+	"context"
+
+	"github.com/wymp/squirrel/internal/storage"
+)
 
 // Services controls squirrel's systemd services through the helper, for reconcilers.
 type Services struct {
@@ -38,4 +42,30 @@ func (s Services) Reload(ctx context.Context, unit string) error {
 // Restart restarts a running service, or starts it.
 func (s Services) Restart(ctx context.Context, unit string) error {
 	return s.Client.Call(ctx, "service.restart", ServiceArgs{Unit: unit}, nil)
+}
+
+// Storage is the data pool, through the helper, for the dashboard.
+type Storage struct {
+	Client *Client
+}
+
+// Drives lists the attached drives.
+func (s Storage) Drives(ctx context.Context) ([]storage.Drive, error) {
+	var d []storage.Drive
+	err := s.Client.Call(ctx, "storage.list", NoArgs{}, &d)
+	return d, err
+}
+
+// Status reports the pool's state.
+func (s Storage) Status(ctx context.Context) (*storage.Status, error) {
+	var st storage.Status
+	if err := s.Client.Call(ctx, "storage.status", NoArgs{}, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// Prepare erases a drive and makes it the pool, given the unit key's last characters.
+func (s Storage) Prepare(ctx context.Context, device, keySuffix string) error {
+	return s.Client.Call(ctx, "storage.prepare", PrepareArgs{Device: device, KeySuffix: keySuffix}, nil)
 }
