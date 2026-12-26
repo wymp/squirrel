@@ -3,11 +3,11 @@ package web
 import (
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/target"
 )
 
@@ -16,7 +16,8 @@ import (
 type sourceRow struct {
 	config.Source
 	Status target.SourceStatus
-	Known  bool // the reconciler has checked it
+	Known  bool                  // the reconciler has checked it
+	Maint  *maintain.SourceState // what maintenance last found; nil before its first pass
 }
 
 // connection is what a restic client needs: the repository, the account and the repository's password (S18).
@@ -32,19 +33,13 @@ type connection struct {
 
 func (s *Server) backupsPage(w http.ResponseWriter, r *http.Request) {
 	doc := s.Config.Get()
-	status := map[string]target.SourceStatus{}
-	if s.TargetStatus != nil {
-		status = s.TargetStatus()
-	}
-	var rows []sourceRow
-	for _, src := range doc.Target.Sources {
-		st, ok := status[src.ID]
-		rows = append(rows, sourceRow{Source: src, Status: st, Known: ok})
-	}
-	sort.SliceStable(rows, func(i, j int) bool { return !rows[i].Revoked && rows[j].Revoked })
-	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Hub: doc.Capabilities.SyncHub}
-	if r.URL.Query().Get("started") != "" {
+	rows, st := s.targetRows(doc)
+	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Maint: st, Hub: doc.Capabilities.SyncHub}
+	switch {
+	case r.URL.Query().Get("started") != "":
 		d.Notice = "Backup started. Results show below as each set finishes."
+	case r.URL.Query().Get("maintaining") != "":
+		d.Notice = "Maintenance started. It can take a while on big repositories; results show below."
 	}
 	s.hubData(r.Context(), &d)
 	s.render(w, r, "backups", http.StatusOK, d)
@@ -84,11 +79,8 @@ var errNotTarget = fmt.Errorf("not a backup target")
 
 func (s *Server) renderBackupsError(w http.ResponseWriter, r *http.Request, status int, msg string) {
 	doc := s.Config.Get()
-	var rows []sourceRow
-	for _, src := range doc.Target.Sources {
-		rows = append(rows, sourceRow{Source: src})
-	}
-	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Error: msg, Hub: doc.Capabilities.SyncHub}
+	rows, st := s.targetRows(doc)
+	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Maint: st, Error: msg, Hub: doc.Capabilities.SyncHub}
 	s.hubData(r.Context(), &d)
 	s.render(w, r, "backups", status, d)
 }
@@ -109,7 +101,26 @@ func (s *Server) sourcePage(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, conn.EnvFile)
 		return
 	}
-	s.render(w, r, "source", http.StatusOK, pageData{Title: src.Name, Nav: "backups", Doc: doc, Source: src, Conn: conn})
+	d := pageData{Title: src.Name, Nav: "backups", Doc: doc, Source: src, Conn: conn}
+	rows, _ := s.targetRows(doc)
+	for i := range rows {
+		if rows[i].ID == src.ID {
+			d.Row = &rows[i]
+		}
+	}
+	if d.Row != nil && d.Row.Maint != nil {
+		d.SetPolicies = d.Row.Maint.Sets
+	}
+	// A repository with hub sets in it follows their policies; otherwise the one set here applies.
+	if len(d.SetPolicies) == 0 || d.SetPolicies[0].Set == "" {
+		d.SetPolicies = nil
+		p := maintain.ClientPolicy(src.Retention)
+		d.ClientPolicy = &p
+	}
+	if r.URL.Query().Get("saved") != "" {
+		d.Notice = "Saved. The next maintenance applies it."
+	}
+	s.render(w, r, "source", http.StatusOK, d)
 }
 
 func (s *Server) connection(doc *config.Document, src *config.Source) *connection {

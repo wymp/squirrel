@@ -73,8 +73,8 @@ func Measure(ctx context.Context, p Planned) (Size, error) {
 	return sz, err
 }
 
-// check compares a set's size now with its last snapshot.
-func (g Guard) check(now Size, last *restic.Snapshot) error {
+// Check compares a set's size now with its last snapshot.
+func (g Guard) Check(now Size, last *restic.Snapshot) error {
 	if last == nil || last.Summary == nil {
 		return nil
 	}
@@ -216,15 +216,20 @@ func (r *Runner) one(ctx context.Context, set Planned, size Size, dest Destinati
 			last = &snaps[i]
 		}
 	}
-	if err := r.Guard.check(size, last); err != nil {
+	if err := r.Guard.Check(size, last); err != nil {
 		if !r.Override[set.ID] {
 			res.Refused = err.Error()
 			return
 		}
 		res.Override = true
 	}
+	// The set's retention travels with each snapshot; the target applies the newest one (task 0042).
+	tags := []string{set.Tag()}
+	if set.Policy.Validate() == nil {
+		tags = append(tags, set.Policy.Tag())
+	}
 	sum, err := r.Restic.Backup(ctx, dest.Repo, restic.BackupOptions{
-		Paths: []string{set.Path}, Excludes: ExcludePatterns(set.Excludes), Tags: []string{set.Tag()}, Host: r.Host,
+		Paths: []string{set.Path}, Excludes: ExcludePatterns(set.Excludes), Tags: tags, Host: r.Host,
 	})
 	if sum != nil {
 		res.Snapshot, res.Files, res.Bytes, res.Added = sum.SnapshotID, sum.TotalFilesProcessed, sum.TotalBytesProcessed, sum.DataAddedPacked

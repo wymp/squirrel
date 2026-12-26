@@ -23,7 +23,9 @@ import (
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/version"
 )
@@ -66,6 +68,8 @@ type Server struct {
 	// Backups is the hub's backup reconciler, and History its run history; nil on units without them.
 	Backups BackupControl
 	History func(n int) ([]backup.Result, error)
+	// Maintenance is the target's maintenance reconciler; nil on units without one.
+	Maintenance MaintenanceControl
 }
 
 // Handler returns the dashboard's routes.
@@ -97,6 +101,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /backups/sources", s.requireLogin(http.HandlerFunc(s.addSource)))
 	mux.Handle("GET /backups/sources/{id}", s.requireLogin(http.HandlerFunc(s.sourcePage)))
 	mux.Handle("POST /backups/sources/{id}/revoke", s.requireLogin(http.HandlerFunc(s.revokeSource)))
+	mux.Handle("POST /backups/sources/{id}/retention", s.requireLogin(http.HandlerFunc(s.sourceRetention)))
+	mux.Handle("POST /backups/maintenance", s.requireLogin(http.HandlerFunc(s.maintenanceNow)))
+	mux.Handle("POST /backups/maintenance/time", s.requireLogin(http.HandlerFunc(s.maintenanceTime)))
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
@@ -293,6 +300,11 @@ type pageData struct {
 	Sources []sourceRow
 	Source  *config.Source
 	Conn    *connection
+	Maint   *maintain.State
+	// A source's page.
+	Row          *sourceRow
+	SetPolicies  []maintain.SetRun
+	ClientPolicy *restic.Policy
 	// A hub's backups.
 	Job          *backup.Job
 	JobErr       string

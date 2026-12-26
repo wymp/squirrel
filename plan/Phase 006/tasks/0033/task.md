@@ -1,6 +1,6 @@
 # 0033 - Retention policies
 
-**Status:** In progress (presets and custom policies are in the configuration and the dashboard; applying them on targets is 0042)  
+**Status:** In progress (policies are applied on targets; a custom-policy editor is left)  
 **Phase:** Phase 006 - Backups  
 **Depends on:** [0032 - Backup sets](<../0032/task.md>)
 
@@ -21,5 +21,7 @@ Policies apply correctly on a test repository with simulated snapshot history.
   turns them into `forget` options (yearly forever is restic's `unlimited`), and `Forget` only ever acts on one set's
   tag.
 - **Dashboard:** each set's policy in words; the path-set form explains what inbox means for deleted files.
-- **Left:** sending each set's policy to its targets and applying it there (0040, 0042), a custom-policy editor, and
-  the "done when" test on simulated history (with 0042).
+- **Applied on targets (0042):** each snapshot carries its set's policy as a tag, and the target applies the newest,
+  with a 14-day floor. The "done when" test on simulated history is `internal/maintain`'s TestReal (real restic,
+  snapshots backdated with `--time`).
+- **Left:** a custom-policy editor in the dashboard (the configuration already takes custom windows).

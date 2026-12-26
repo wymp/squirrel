@@ -22,6 +22,7 @@ import (
 	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
+	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -35,6 +36,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		os.Exit(runBackup(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "maintain" {
+		os.Exit(runMaintain(os.Args[2:]))
+	}
 	listen := flag.String("listen", "127.0.0.1:8080", "address to listen on (Caddy fronts it, S10)")
 	interval := flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile even without changes")
 	unitFile := flag.String("unit", "/var/lib/squirrel/unit.json", "the unit's public facts, written by squirrel-helper firstboot")
@@ -47,6 +51,8 @@ func main() {
 	caddyBinary := flag.String("caddy", caddy.Binary, "Caddy, to validate the Caddyfile before applying it")
 	backupJob := flag.String("backup-job", backup.JobFile, "the backup job, read by squirrel-backup.service")
 	backupHistory := flag.String("backup-history", backup.HistoryFile, "the backup history, written by squirrel-backup.service")
+	maintenanceJob := flag.String("maintenance-job", maintain.JobFile, "the maintenance job, read by squirrel-maintenance.service")
+	maintenanceState := flag.String("maintenance-state", maintain.StateFile, "what maintenance found, written by squirrel-maintenance.service")
 	resticAuth := flag.String("restic-auth", target.AuthFile, "rest-server's accounts, read by rest-server")
 	resticBinary := flag.String("restic", restic.Binary, "restic")
 	flag.Parse()
@@ -87,6 +93,13 @@ func main() {
 		JobFile:  *backupJob,
 		History:  *backupHistory,
 	}
+	maintenance := &maintain.Reconciler{
+		Config:    store.Get,
+		Secrets:   secrets,
+		Services:  services,
+		JobFile:   *maintenanceJob,
+		StateFile: *maintenanceState,
+	}
 	runner := reconcile.NewRunner(*interval,
 		&syncthing.Reconciler{
 			Config:   store.Get,
@@ -97,6 +110,7 @@ func main() {
 			SyncDir:  syncthing.SyncDir,
 		},
 		targetRec,
+		maintenance,
 		backups,
 		// After Syncthing's, whose API key it uses.
 		&caddy.Reconciler{
@@ -129,6 +143,7 @@ func main() {
 		Results:      runner.Results,
 		TargetStatus: targetRec.Status,
 		Backups:      backups,
+		Maintenance:  maintenance,
 		History: func(n int) ([]backup.Result, error) {
 			return backup.ReadHistory(*backupHistory, n)
 		},
@@ -181,7 +196,8 @@ func runBackup(args []string) int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	r := &backup.Runner{Restic: &restic.Runner{Binary: *resticBin, CacheDir: *cache}, Log: log}
+	// A target's maintenance locks a repository while it prunes; wait for it rather than miss the day.
+	r := &backup.Runner{Restic: &restic.Runner{Binary: *resticBin, CacheDir: *cache, RetryLock: 2 * time.Hour}, Log: log}
 	results, err := backup.RunJob(ctx, r, *jobFile, *history)
 	if err != nil {
 		log.Error("backup run", "err", err)
@@ -195,6 +211,39 @@ func runBackup(args []string) int {
 	}
 	log.Info("backup run finished", "runs", len(results), "not_ok", failed)
 	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+// runMaintain is squirrel-maintenance.service: retention, pruning and checks on the target's repositories, directly
+// on the drive (task 0042). It exits non-zero if any repository had a problem.
+func runMaintain(args []string) int {
+	fs := flag.NewFlagSet("maintain", flag.ExitOnError)
+	jobFile := fs.String("job", maintain.JobFile, "the job the manager wrote")
+	state := fs.String("state", maintain.StateFile, "where the state goes")
+	root := fs.String("root", maintain.Root, "the repositories")
+	resticBin := fs.String("restic", restic.Binary, "restic")
+	fs.Parse(args)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// restic's cache holds only encrypted metadata. A backup holding a lock gets an hour to finish.
+	rr := &restic.Runner{Binary: *resticBin, CacheDir: filepath.Join(filepath.Dir(*state), "cache"), RetryLock: time.Hour}
+	r := &maintain.Runner{Restic: rr, Root: *root, Log: log}
+	st, err := maintain.RunJob(ctx, r, *jobFile, *state)
+	if err != nil {
+		log.Error("maintenance", "err", err)
+		return 1
+	}
+	problems := 0
+	for _, s := range st.Sources {
+		if s.Err != "" && !s.Waiting {
+			problems++
+		}
+	}
+	log.Info("maintenance finished", "repositories", len(st.Sources), "problems", problems)
+	if problems > 0 {
 		return 1
 	}
 	return 0

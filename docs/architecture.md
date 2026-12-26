@@ -258,8 +258,13 @@ The backup model (S04–S07, S17, S18, S20):
   and on demand. That service is unprivileged: its only access to the folders is Syncthing's group (squirrel makes new
   folders ignore other devices' permission bits, so synced files are group-readable), it can't see the unit key or
   the other services' state, and it runs at low CPU and I/O priority. Results go to a history the dashboard shows.
-- **Maintenance on the target:** retention (`restic forget --prune`) and integrity checks (`restic check`, with a
-  rotating subset of the data) run on the target, directly on the drive. Sources can only append (§9).
+- **Maintenance on the target** (task 0042): retention (`restic forget`, then `prune`) and integrity checks (`restic
+  check`, reading a rotating twelfth of the data) run on the target, directly on the drive, about weekly per
+  repository. Sources can only append (§9). It runs as its own user in rest-server's group (repositories are
+  group-accessible), so rest-server's account never holds a password. restic's locks keep a prune and a backup apart.
+- **How retention reaches the target:** each hub snapshot carries its set's policy as a tag (`squirrel-keep:…`); the
+  newest decides. A client's policy is set on the target, and applies to repositories without hub sets. Every policy also keeps everything from the last 14 days,
+  so a taken-over source can't have its history pruned at once.
 - **Restore:** browse snapshots in the dashboard of a hub (for its sets, on any of its targets) or of a target (for
   any of its sources), and restore files or folders to a separate restore location. Writing over live files requires
   an explicit choice.
@@ -273,8 +278,8 @@ The backup model (S04–S07, S17, S18, S20):
 
 - **Pairing a hub:** **Add backup target** on the hub creates a one-time code. The target's wizard (or dashboard)
   takes the hub's address and the code. They exchange: tunnel credentials if the target needs relaying, and the
-  rest-server account the hub will use. The hub creates its repository on the target and sends its password and each
-  set's retention.
+  rest-server account the hub will use. The hub creates its repository on the target and sends its password; each
+  set's retention travels with its snapshots (§8).
 - **Pairing a restic client:** **Add a computer** on the target (or on the owner's hub, for a relayed target) creates
   the client's repository and access, and shows a ready-to-use connection: repository URL, rest-server credentials and
   repository password, as an environment file, plus an example schedule (a systemd timer, cron line or Windows task).

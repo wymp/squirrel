@@ -6,5 +6,7 @@ u squirrel-caddy - "Squirrel Caddy" /var/lib/squirrel/caddy /usr/sbin/nologin
 u squirrel-restic - "Squirrel rest-server" /var/lib/squirrel/restic-auth /usr/sbin/nologin
 # Backups, on a sync hub (task 0035); in Syncthing's group through its service's SupplementaryGroups.
 u squirrel-backup - "Squirrel backups" /var/lib/squirrel/backup /usr/sbin/nologin
+# Repository maintenance, on a backup target (task 0042); runs in rest-server's group through its service's Group.
+u squirrel-maint - "Squirrel maintenance" /var/lib/squirrel/maintenance /usr/sbin/nologin
 # Syncthing, on a sync hub (task 0029).
 u squirrel-syncthing - "Squirrel Syncthing" /var/lib/squirrel/syncthing /usr/sbin/nologin

@@ -89,7 +89,7 @@ func TestGuard(t *testing.T) {
 		{Size{Files: 3, Bytes: 3}, last(9, 9), true},                 // small sets change freely
 		{Size{Files: 0, Bytes: 0}, last(5000, 1<<30), false},         // emptied
 	} {
-		if err := g.check(tc.now, tc.last); (err == nil) != tc.ok {
+		if err := g.Check(tc.now, tc.last); (err == nil) != tc.ok {
 			t.Errorf("%+v vs %+v: %v", tc.now, tc.last, err)
 		}
 	}

@@ -36,6 +36,9 @@ gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-ke
 fpr="$(gpg --with-colons --list-keys | awk -F: '$1=="fpr"{print $10; exit}')"
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-add-key "$fpr" ed25519 sign 1d
 mkdir -p "$tmp/keys"; gpg --armor --export "$fpr" > "$tmp/keys/$fpr.asc"
+# apt's verifier (sqv) refuses a signature from the same second as the key's binding signatures, which happens when
+# the packages below are already built; let the clock move on.
+sleep 2
 
 step "packages"
 rm -rf dist
@@ -184,6 +187,33 @@ grep -q '"set":"folder-docs-0001".*"snapshot"' <<<"$(out 'cat /var/lib/squirrel/
   || { out 'journalctl -u squirrel-backup -n 20'; fail "the folder wasn't backed up"; }
 grep -q " files, " <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")" || fail "the run isn't on the Backups page"
 echo "ok: the hub backs a Syncthing folder up from the dashboard, as an unprivileged service in Syncthing's group"
+
+step "the target maintains its repositories on the drive: each set's retention, the floor, a check"
+# An older set in the hub's repository, inbox-style: two snapshots from over a month ago and one now. The newest's
+# policy (30 days) applies, so maintenance removes the two old ones; the Docs set's are all within the 14-day floor.
+as_hub() { in_unit "set -a; . /root/hub.env; set +a; /usr/libexec/squirrel/restic $1"; }
+# Each with its own data, so the prune has data to drop and an index to rewrite.
+for when in "40 days ago" "39 days ago" "now"; do
+  in_unit "mkdir -p /root/old && head -c 100000 /dev/urandom > /root/old/data &&
+    set -a && . /root/hub.env && set +a && /usr/libexec/squirrel/restic backup --quiet --host $id --tag squirrel-set:old,squirrel-keep:within-30d --time \"\$(date -d '$when' '+%F %T')\" /root/old" >/dev/null \
+    || fail "couldn't add the old set's snapshots"
+done
+grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/maintenance")" || fail "couldn't start maintenance"
+for _ in $(seq 60); do grep -q "removed 2 snapshots" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups/sources/$hubsrc")" && break; sleep 1; done
+page="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups/sources/$hubsrc")"
+if ! grep -q "removed 2 snapshots" <<<"$page" || ! grep -q "1/12 of the data" <<<"$page"; then
+  out 'journalctl -u squirrel-maintenance -n 30'; fail "maintenance didn't apply the old set's retention"
+fi
+[ "$(as_hub 'snapshots --json --tag squirrel-set:old' | grep -o '"id"' | wc -l)" = 1 ] || fail "the old set's snapshots weren't removed"
+[ -n "$(out "find /srv/squirrel/data/restic/$hubsrc -user squirrel-maint -type f | head -1")" ] || fail "the prune wrote nothing as squirrel-maint"
+# What maintenance wrote stays readable to rest-server: the whole repository checks out through it, and backs up.
+as_hub "check --read-data" >/dev/null || fail "the repository doesn't check out through rest-server after maintenance"
+as_hub "backup --quiet --host $id --tag squirrel-set:old /root/old" >/dev/null || fail "backing up after maintenance failed"
+in_unit 'test -s /var/lib/squirrel/maintenance-job/job.json' || fail "no maintenance job"
+if in_unit 'runuser -u squirrel-restic -- cat /var/lib/squirrel/maintenance-job/job.json' >/dev/null 2>&1; then
+  fail "rest-server's account can read the repository passwords"
+fi
+echo "ok: maintenance pruned per the set's own policy as its own user, and rest-server still serves the repository"
 
 step "unattended update to 0.2.0"
 publish "$tmp/v2"

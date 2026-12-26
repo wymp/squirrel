@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wymp/squirrel/internal/atomicfile"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
 )
@@ -97,7 +98,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 				return reconcile.Outcome{}, fmt.Errorf("the new Caddyfile is invalid, keeping the old one: %w", err)
 			}
 		}
-		if err := writeAtomic(r.File, data); err != nil {
+		if err := atomicfile.Write(r.File, data, 0o640); err != nil {
 			return reconcile.Outcome{}, err
 		}
 	}
@@ -164,26 +165,6 @@ func lastLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " | ")
-}
-
-func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".Caddyfile-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o640); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 func or(a, b string) string {

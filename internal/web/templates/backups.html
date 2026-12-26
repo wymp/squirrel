@@ -103,15 +103,21 @@
   <h2>Computers and hubs backing up here</h2>
   {{if .Sources}}
   <table>
-    <thead><tr><th>Name</th><th>Last backup</th><th>Snapshots</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Last backup</th><th>Snapshots</th><th>Size</th><th>Maintenance</th><th></th></tr></thead>
     <tbody>
     {{range .Sources}}
-      <tr{{if .Status.Err}} class="bad"{{end}}>
+      <tr{{if or .Status.Err (and .Maint .Maint.Err (not .Maint.Waiting))}} class="bad"{{end}}>
         <td><a href="/backups/sources/{{.ID}}">{{.Name}}</a>{{if .Revoked}} <span class="optional">(revoked)</span>{{end}}</td>
         <td>{{if .Revoked}}–{{else if .Status.Err}}Problem: {{.Status.Err}}{{else if not .Known}}Checking…{{else if .Status.Last.IsZero}}None yet{{else}}{{since .Status.Last}} ago{{end}}</td>
         <td>{{if .Known}}{{.Status.Snapshots}}{{end}}</td>
+        <td>{{with .Maint}}{{if .Size}}{{size .Size}}{{end}}{{end}}</td>
+        <td>{{with .Maint}}{{if .Err}}{{if .Waiting}}Waiting: {{else}}Problem: {{end}}{{.Err}}{{else if not .Checked.IsZero}}Checked {{since .Checked}} ago{{else}}Not yet{{end}}{{else}}Not yet{{end}}</td>
         <td>{{if not .Revoked}}<form method="post" action="/backups/sources/{{.ID}}/revoke" class="inline"><button type="submit" class="secondary small">Revoke</button></form>{{end}}</td>
       </tr>
+      {{with .Maint}}{{range .Shrunk}}
+      <tr class="bad"><td colspan="6">Its newest backup of <code>{{.}}</code> is far smaller than the one before. If files weren't
+      deleted on purpose, check the computer or hub.</td></tr>
+      {{end}}{{end}}
     {{end}}
     </tbody>
   </table>
@@ -119,6 +125,18 @@
   {{else}}
   <p>Nothing yet.</p>
   {{end}}
+</section>
+<section class="card">
+  <h2>Maintenance</h2>
+  <p>This unit applies each source's retention and checks its backups about once a week, reading a twelfth of the
+  data each time, so all of it is read every three months. Nothing from the last 14 days is ever deleted.</p>
+  {{with .Maint}}{{if not .Run.IsZero}}<p class="hint">Last pass {{since .Run}} ago.</p>{{end}}{{end}}
+  <form method="post" action="/backups/maintenance/time" class="row">
+    <label for="mtime">Every day at</label>
+    <input id="mtime" name="time" type="time" value="{{if .Doc.Target.MaintenanceTime}}{{.Doc.Target.MaintenanceTime}}{{else}}04:30{{end}}" required>
+    <button type="submit" class="secondary-plain">Save</button>
+  </form>
+  {{if .Sources}}<form method="post" action="/backups/maintenance"><button type="submit" class="secondary-plain">Run maintenance now</button></form>{{end}}
 </section>
 <section class="card">
   <h2>Add a computer</h2>

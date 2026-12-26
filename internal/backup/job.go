@@ -1,10 +1,8 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wymp/squirrel/internal/atomicfile"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -288,29 +287,7 @@ func writeJob(path string, job *Job) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	data = append(data, '\n')
-	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
-		return false, nil
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".job-*")
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o640); err != nil {
-		tmp.Close()
-		return false, err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return false, err
-	}
-	if err := tmp.Close(); err != nil {
-		return false, err
-	}
-	return true, os.Rename(tmp.Name(), path)
+	return atomicfile.WriteIfChanged(path, append(data, '\n'), 0o640)
 }
 
 func plural(n int) string {

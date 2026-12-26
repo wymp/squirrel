@@ -22,7 +22,7 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-ReadWritePaths=/var/lib/squirrel/manager /var/lib/squirrel/caddy-config /var/lib/squirrel/restic-auth /var/lib/squirrel/backup-job
+ReadWritePaths=/var/lib/squirrel/manager /var/lib/squirrel/caddy-config /var/lib/squirrel/restic-auth /var/lib/squirrel/backup-job /var/lib/squirrel/maintenance-job
 UMask=0077
 
 [Install]

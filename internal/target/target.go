@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +22,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/wymp/squirrel/internal/atomicfile"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -271,28 +271,8 @@ func (r *Reconciler) writeAccounts(sources []config.Source) (bool, error) {
 	if current != nil && bytes.Equal(current, b.Bytes()) {
 		return false, nil
 	}
-	return true, writeAtomic(path, b.Bytes())
-}
-
-func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".htpasswd-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
 	// 0640 in a setgid directory: rest-server's group reads it.
-	if err := tmp.Chmod(0o640); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return true, atomicfile.Write(path, b.Bytes(), 0o640)
 }
 
 func plural(n int, one, many string) string {

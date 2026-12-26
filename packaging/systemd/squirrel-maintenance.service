@@ -1,0 +1,39 @@
+[Unit]
+Description=Squirrel: maintain the backup target's repositories (task 0042)
+Documentation=https://github.com/wymp/squirrel
+After=squirrel-firstboot.service
+RequiresMountsFor=/srv/squirrel/data
+# squirrel-manager writes the job and starts this service, daily and on "Run maintenance now". Starting it while it
+# runs does nothing, so passes never overlap; restic's locks keep a pass and a source's backup apart.
+ConditionPathExists=/var/lib/squirrel/maintenance-job/job.json
+
+[Service]
+Type=oneshot
+# Its own user, so rest-server's account (the one facing the network) never holds a repository password. The
+# repositories are rest-server's, group-accessible: running in rest-server's group lets this prune them, and the files
+# it writes stay readable to rest-server. The job (with the passwords) is readable through squirrel-maint's group only.
+User=squirrel-maint
+Group=squirrel-restic
+SupplementaryGroups=squirrel-maint
+ExecStart=/usr/bin/squirrel-manager maintain
+TimeoutStartSec=2d
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/squirrel/identity -/var/lib/squirrel/manager -/var/lib/squirrel/syncthing -/var/lib/squirrel/caddy -/var/lib/squirrel/restic-auth -/var/lib/squirrel/backup-job
+# "-": a target whose rest-server never ran has no repositories yet.
+ReadWritePaths=-/srv/squirrel/data/restic /var/lib/squirrel/maintenance
+# Group bits stay, so rest-server can read what a prune writes.
+UMask=0007

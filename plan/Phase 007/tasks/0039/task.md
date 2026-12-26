@@ -42,6 +42,7 @@ adding snapshots works, and delete or forget requests are refused.
   repositories created through rest-server, a client's backup counted, a revoked source refused with its
   repository kept; `test/apt-e2e.sh`: a computer added in the dashboard follows the page's own instructions and backs
   up with plain restic through Caddy over HTTPS, can't forget its snapshots, and is locked out when revoked.
+- **With 0042:** each source's size on the drive and its client retention are on the dashboard (maintenance measures
+  them; repositories are now group-accessible for it).
 - **Left:** the wizard's target setup (0016); hubs as sources through pairing (0040); a relayed target (0041); the
-  dashboard's storage and per-source repository size (the manager can't read the repositories; needs a helper
-  operation or target maintenance, 0042); client retention (0042); the drive guard (0022).
+  drive's free space on the dashboard (with storage, 0020); the drive guard (0022).

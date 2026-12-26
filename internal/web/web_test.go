@@ -16,6 +16,7 @@ import (
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/target"
@@ -456,6 +457,40 @@ func TestBackupSources(t *testing.T) {
 	if w := tt.do(req{method: "GET", path: "/backups", cookie: sess}); !strings.Contains(w.Body.String(), "Sam&#39;s laptop") || !strings.Contains(w.Body.String(), "1h0m0s ago") {
 		t.Errorf("list:\n%s", w.Body.String())
 	}
+	// Maintenance: what it found, a client's retention, and running it now.
+	fm := &fakeMaintenance{state: &maintain.State{Run: time.Now().Add(-2 * time.Hour), Sources: map[string]*maintain.SourceState{
+		id: {Size: 3 << 30, Snapshots: 3, Checked: time.Now().Add(-time.Hour), Subset: "4/12", Removed: 2, Attempted: time.Now(), Shrunk: []string{"/home/sam"}},
+	}}}
+	tt.srv.Maintenance = fm
+	list := tt.do(req{method: "GET", path: "/backups", cookie: sess}).Body.String()
+	for _, want := range []string{"3.0 GiB", "Checked 1h0m0s ago", "far smaller", "<code>/home/sam</code>", "Run maintenance now"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list lacks %q", want)
+		}
+	}
+	if page := tt.do(req{method: "GET", path: loc, cookie: sess}).Body.String(); !strings.Contains(page, "4/12 of the data") || !strings.Contains(page, "removed 2 snapshots") ||
+		!strings.Contains(page, "14 daily, 8 weekly, 24 monthly, yearly forever, everything from the last 14 days") {
+		t.Errorf("source page:\n%s", page)
+	}
+	if w := tt.do(post("/backups/sources/"+id+"/retention", url.Values{"retention": {"inbox"}}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("retention: %d", w.Code)
+	}
+	if got := tt.srv.Config.Get().Target.Source(id).Retention; got.Preset != config.RetentionInbox {
+		t.Errorf("retention: %+v", got)
+	}
+	if page := tt.do(req{method: "GET", path: loc, cookie: sess}).Body.String(); !strings.Contains(page, "Applied by this unit: everything from the last 30 days.") {
+		t.Errorf("inbox policy not shown")
+	}
+	if w := tt.do(post("/backups/maintenance", url.Values{}, sess)); w.Code != http.StatusSeeOther || fm.forced != 1 {
+		t.Errorf("run now: %d, forced %d", w.Code, fm.forced)
+	}
+	if w := tt.do(post("/backups/maintenance/time", url.Values{"time": {"05:15"}}, sess)); w.Code != http.StatusSeeOther || tt.srv.Config.Get().Target.MaintenanceTime != "05:15" {
+		t.Errorf("time: %d %q", w.Code, tt.srv.Config.Get().Target.MaintenanceTime)
+	}
+	if w := tt.do(post("/backups/maintenance/time", url.Values{"time": {"25:00"}}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("bad time: %d", w.Code)
+	}
+
 	if w := tt.do(post("/backups/sources/"+id+"/revoke", url.Values{}, sess)); w.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", w.Code)
 	}
@@ -466,6 +501,19 @@ func TestBackupSources(t *testing.T) {
 		t.Error("a revoked source's settings are still offered")
 	}
 }
+
+type fakeMaintenance struct {
+	state  *maintain.State
+	forced int
+}
+
+func (f *fakeMaintenance) Start(_ context.Context, force bool) error {
+	if force {
+		f.forced++
+	}
+	return nil
+}
+func (f *fakeMaintenance) State() (*maintain.State, error) { return f.state, nil }
 
 type fakeBackups struct {
 	starts    int

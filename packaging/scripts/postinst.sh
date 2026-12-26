@@ -7,7 +7,7 @@ elif ! getent passwd squirrel >/dev/null; then
   useradd --system --user-group --home-dir /var/lib/squirrel/manager --no-create-home --shell /usr/sbin/nologin squirrel
 fi
 if ! command -v systemd-sysusers >/dev/null 2>&1; then
-  for pair in syncthing:syncthing caddy:caddy restic:restic-auth backup:backup; do # user:home
+  for pair in syncthing:syncthing caddy:caddy restic:restic-auth backup:backup maint:maintenance; do # user:home
     u="squirrel-${pair%%:*}"
     getent passwd "$u" >/dev/null ||
       useradd --system --user-group --home-dir "/var/lib/squirrel/${pair#*:}" --no-create-home --shell /usr/sbin/nologin "$u"
@@ -25,6 +25,8 @@ else
   install -d -m 2750 -o squirrel -g squirrel-restic /var/lib/squirrel/restic-auth
   install -d -m 2750 -o squirrel -g squirrel-backup /var/lib/squirrel/backup-job
   install -d -m 2750 -o squirrel-backup -g squirrel /var/lib/squirrel/backup
+  install -d -m 2750 -o squirrel -g squirrel-maint /var/lib/squirrel/maintenance-job
+  install -d -m 2750 -o squirrel-maint -g squirrel /var/lib/squirrel/maintenance
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload

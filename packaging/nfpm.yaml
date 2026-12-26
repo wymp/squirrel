@@ -49,6 +49,8 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-rest-server.service
   - src: packaging/systemd/squirrel-backup.service
     dst: /usr/lib/systemd/system/squirrel-backup.service
+  - src: packaging/systemd/squirrel-maintenance.service
+    dst: /usr/lib/systemd/system/squirrel-maintenance.service
   - src: packaging/systemd/squirrel-helper.socket
     dst: /usr/lib/systemd/system/squirrel-helper.socket
   - src: packaging/systemd/squirrel-helper.service

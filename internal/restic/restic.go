@@ -69,6 +69,9 @@ type Runner struct {
 	CacheDir string // restic's cache; empty uses restic's default under $HOME
 	// Env is added to restic's environment (for example HOME, or TMPDIR).
 	Env []string
+	// RetryLock, if set, makes restic wait this long for another run's lock instead of failing with ErrLocked: a
+	// backup waits for the target's maintenance, and maintenance for a backup (task 0042).
+	RetryLock time.Duration
 }
 
 // NewPassword returns a new random repository password (256 bits).
@@ -89,6 +92,9 @@ func (r *Runner) run(ctx context.Context, repo Repo, out io.Writer, args ...stri
 	full := []string{"--repo", repo.Location}
 	if r.CacheDir != "" {
 		full = append(full, "--cache-dir", r.CacheDir)
+	}
+	if r.RetryLock > 0 {
+		full = append(full, "--retry-lock", r.RetryLock.String())
 	}
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, r.binary(), full...)
@@ -338,21 +344,140 @@ func (p Policy) args() []string {
 	return a
 }
 
-// Forget applies a retention policy to the snapshots with all of tags (one backup set), grouped by host and paths,
-// and prunes unreferenced data if prune is set. It runs on the target, directly on the drive (S04): sources can only
-// append.
-func (r *Runner) Forget(ctx context.Context, repo Repo, p Policy, tags []string, prune bool) error {
+// PolicyTagPrefix starts the tag a hub puts on each snapshot to tell the target the set's retention (task 0042).
+const PolicyTagPrefix = "squirrel-keep:"
+
+// Tag is the policy as a snapshot tag, like "squirrel-keep:daily-14.weekly-8.monthly-24.yearly-all": readable in
+// `restic snapshots`, and free of commas (restic's tag separator).
+func (p Policy) Tag() string {
+	var parts []string
+	add := func(name string, n int) {
+		if n > 0 {
+			parts = append(parts, name+"-"+strconv.Itoa(n))
+		}
+	}
+	add("daily", p.Daily)
+	add("weekly", p.Weekly)
+	add("monthly", p.Monthly)
+	if p.Yearly < 0 {
+		parts = append(parts, "yearly-all")
+	} else {
+		add("yearly", p.Yearly)
+	}
+	if p.Within != "" {
+		parts = append(parts, "within-"+p.Within)
+	}
+	return PolicyTagPrefix + strings.Join(parts, ".")
+}
+
+// ParsePolicyTag reads a policy tag. ok is false if tag isn't one; a malformed one is an error.
+func ParsePolicyTag(tag string) (p Policy, ok bool, err error) {
+	rest, ok := strings.CutPrefix(tag, PolicyTagPrefix)
+	if !ok {
+		return Policy{}, false, nil
+	}
+	seen := map[string]bool{}
+	for _, part := range strings.Split(rest, ".") {
+		name, val, _ := strings.Cut(part, "-")
+		if seen[name] {
+			return Policy{}, true, fmt.Errorf("restic: policy tag %q repeats %s", tag, name)
+		}
+		seen[name] = true
+		if name == "within" {
+			p.Within = val
+			continue
+		}
+		var n int
+		if name == "yearly" && val == "all" {
+			n = -1
+		} else if n, err = strconv.Atoi(val); err != nil || n <= 0 || n > 100000 {
+			return Policy{}, true, fmt.Errorf("restic: policy tag %q: bad %s", tag, name)
+		}
+		switch name {
+		case "daily":
+			p.Daily = n
+		case "weekly":
+			p.Weekly = n
+		case "monthly":
+			p.Monthly = n
+		case "yearly":
+			p.Yearly = n
+		default:
+			return Policy{}, true, fmt.Errorf("restic: policy tag %q: unknown %q", tag, name)
+		}
+	}
 	if err := p.Validate(); err != nil {
-		return err
+		return Policy{}, true, fmt.Errorf("restic: policy tag %q: %w", tag, err)
 	}
+	return p, true, nil
+}
+
+// WithFloor returns the policy, also keeping every snapshot from the last days days (if it doesn't already).
+func (p Policy) WithFloor(days int) Policy {
+	if days <= 0 {
+		return p
+	}
+	if n, ok := strings.CutSuffix(p.Within, "d"); ok {
+		if v, err := strconv.Atoi(n); err == nil && v >= days {
+			return p
+		}
+	}
+	p.Within = strconv.Itoa(days) + "d"
+	return p
+}
+
+// Forgotten is what a forget removed and kept.
+type Forgotten struct {
+	Kept, Removed int
+}
+
+// Forget applies a retention policy to the snapshots with all of tags (one backup set), grouped by host and paths,
+// and reports how many it removed. It doesn't prune: see Prune. It runs on the target, directly on the drive (S04):
+// sources can only append.
+func (r *Runner) Forget(ctx context.Context, repo Repo, p Policy, tags []string) (Forgotten, error) {
 	if len(tags) == 0 {
-		return errors.New("restic forget: a backup set's tags are required, so one set's policy never touches another's snapshots")
+		return Forgotten{}, errors.New("restic forget: a backup set's tags are required, so one set's policy never touches another's snapshots")
 	}
-	args := append([]string{"forget", "--quiet", "--group-by", "host,paths,tags", "--tag", strings.Join(tags, ",")}, p.args()...)
-	if prune {
-		args = append(args, "--prune")
+	return r.forget(ctx, repo, p, "--tag", strings.Join(tags, ","))
+}
+
+// ForgetAll applies a retention policy to every snapshot in the repository, grouped by host and paths: a restic
+// client's repository, whose policy is set on the target.
+func (r *Runner) ForgetAll(ctx context.Context, repo Repo, p Policy) (Forgotten, error) {
+	return r.forget(ctx, repo, p)
+}
+
+func (r *Runner) forget(ctx context.Context, repo Repo, p Policy, filter ...string) (Forgotten, error) {
+	if err := p.Validate(); err != nil {
+		return Forgotten{}, err
 	}
-	return r.run(ctx, repo, io.Discard, args...)
+	// Grouping by tags too would split a set's history whenever its policy tag changed.
+	args := append([]string{"forget", "--json", "--group-by", "host,paths"}, filter...)
+	args = append(args, p.args()...)
+	var out bytes.Buffer
+	if err := r.run(ctx, repo, &out, args...); err != nil {
+		return Forgotten{}, err
+	}
+	var groups []struct {
+		Keep   []json.RawMessage `json:"keep"`
+		Remove []json.RawMessage `json:"remove"`
+	}
+	var f Forgotten
+	if b := bytes.TrimSpace(out.Bytes()); len(b) > 0 && !bytes.Equal(b, []byte("null")) {
+		if err := json.Unmarshal(b, &groups); err != nil {
+			return Forgotten{}, fmt.Errorf("restic forget: reading its report: %w", err)
+		}
+	}
+	for _, g := range groups {
+		f.Kept += len(g.Keep)
+		f.Removed += len(g.Remove)
+	}
+	return f, nil
+}
+
+// Prune deletes data no snapshot uses any more. On the drive only (S04).
+func (r *Runner) Prune(ctx context.Context, repo Repo) error {
+	return r.run(ctx, repo, io.Discard, "prune", "--quiet")
 }
 
 // Check verifies the repository's structure and, if subset is set (restic's --read-data-subset, like "1/12" or

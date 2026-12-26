@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/wymp/squirrel/internal/atomicfile"
 )
 
 // SchemaVersion is the document schema this code reads and writes. Older documents are migrated on load.
@@ -120,7 +122,13 @@ type Capabilities struct {
 // password) and SourceRepoSecret (the repository's; the target holds it to prune, check and restore, S04).
 type Target struct {
 	Sources []Source `json:"sources,omitempty"`
+	// MaintenanceTime is when the daily maintenance pass starts (HH:MM, the unit's time zone); empty means 04:30.
+	// Each repository gets retention and a check about once a week (task 0042).
+	MaintenanceTime string `json:"maintenance_time,omitempty"`
 }
+
+// DefaultMaintenanceTime is when maintenance starts if the owner hasn't chosen: after a hub's default backup time.
+const DefaultMaintenanceTime = "04:30"
 
 // Source is a computer or hub that backs up to this target.
 type Source struct {
@@ -133,6 +141,8 @@ type Source struct {
 	Created time.Time `json:"created"`
 	// Revoked sources can no longer connect; their repositories are kept until the owner deletes them.
 	Revoked bool `json:"revoked,omitempty"`
+	// Retention is a client's policy, set on the target (a hub's sets carry their own in their snapshots).
+	Retention Retention `json:"retention,omitzero"`
 }
 
 // Source kinds.
@@ -198,6 +208,9 @@ func NewSourceID(name string) string {
 }
 
 func (t Target) check() error {
+	if t.MaintenanceTime != "" && !hhmm.MatchString(t.MaintenanceTime) {
+		return fmt.Errorf("maintenance time %q: want HH:MM", t.MaintenanceTime)
+	}
 	seen := map[string]bool{}
 	for _, s := range t.Sources {
 		switch {
@@ -209,6 +222,9 @@ func (t Target) check() error {
 			return fmt.Errorf("source %s: kind %q", s.ID, s.Kind)
 		case strings.TrimSpace(s.Name) == "" || len(s.Name) > 64 || strings.ContainsFunc(s.Name, unicode.IsControl):
 			return fmt.Errorf("source %s: a name of 1 to 64 characters", s.ID)
+		}
+		if err := s.Retention.check(); err != nil {
+			return fmt.Errorf("source %s: %w", s.ID, err)
 		}
 		seen[s.ID] = true
 	}
@@ -567,36 +583,8 @@ func decode(data []byte) (*Document, bool, error) {
 }
 
 func writeAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return atomicfile.Write(path, data, perm)
 }

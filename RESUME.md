@@ -20,9 +20,9 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
 3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
    name.
-4. **No hardware needed, in rough order:** target maintenance (0042: retention and checks on the drive, repository
-   sizes, client retention), pairing a hub with a target (0040: replaces pasting settings, pins a `.local` target's
-   CA, sends set policies), notifications (0045, which the backup guards need), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
+4. **No hardware needed, in rough order:** pairing a hub with a target (0040: replaces pasting settings, pins a
+   `.local` target's CA, reports the target's maintenance results to the hub), notifications (0045, which the backup
+   guards, failed checks and shrunk sets need), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
    0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper
    operation (0012).
 
@@ -53,7 +53,11 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-None.
+1. **Shortening a set's retention (task 0042):** a hub's snapshots carry each set's policy, and the target applies the
+   newest, never pruning anything from the last 14 days. A taken-over hub could still send "keep 1 daily" and, after
+   14 days, the older history goes. Should a policy that keeps *less* than before wait for the owner's OK on the
+   target's dashboard (safer, one more click when the owner shortens a policy on purpose), or is the 14-day floor
+   enough (as built)?
 
 Answered 2026-12-25: S11, S13 and S25 accepted. The package Maintainer stays the issues URL (no email). 0026's
 own-domain test used a domain the author provided (details kept outside the repository); done.

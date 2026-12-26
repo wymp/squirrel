@@ -11,4 +11,8 @@ d /var/lib/squirrel/restic-auth 2750 squirrel squirrel-restic -
 d /var/lib/squirrel/backup-job 2750 squirrel squirrel-backup -
 # The backup service's history and restic cache; setgid, so the manager's group reads the history.
 d /var/lib/squirrel/backup 2750 squirrel-backup squirrel -
+# The manager writes the maintenance job (every repository's password) here, for the maintenance service's group.
+d /var/lib/squirrel/maintenance-job 2750 squirrel squirrel-maint -
+# Maintenance's state and restic cache; setgid, so the manager's group reads the state.
+d /var/lib/squirrel/maintenance 2750 squirrel-maint squirrel -
 d /var/lib/squirrel/syncthing 0700 squirrel-syncthing squirrel-syncthing -

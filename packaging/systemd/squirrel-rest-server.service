@@ -11,12 +11,13 @@ ConditionPathExists=/var/lib/squirrel/restic-auth/htpasswd
 [Service]
 User=squirrel-restic
 Group=squirrel-restic
-# Root, before dropping privileges: the repositories' directory on the data volume (root-owned, so no one can swap it).
-ExecStartPre=+/usr/bin/install -d -o squirrel-restic -g squirrel-restic -m 0700 /srv/squirrel/data/restic
+# Root, before dropping privileges: the repositories' directory on the data volume; its group is for maintenance
+# (squirrel-maintenance.service, which runs in rest-server's group, task 0042).
+ExecStartPre=+/usr/bin/install -d -o squirrel-restic -g squirrel-restic -m 0770 /srv/squirrel/data/restic
 # Append-only: sources add snapshots but can't delete or rewrite them; private repositories: each account reaches
-# only restic/<account>/ (S04, S20). Caddy fronts it at /restic/. The accounts are the manager's, in a directory
-# that's setgid squirrel-restic; a reload rereads them.
-ExecStart=/usr/libexec/squirrel/rest-server --path /srv/squirrel/data/restic --listen 127.0.0.1:8085 --append-only --private-repos --htpasswd-file /var/lib/squirrel/restic-auth/htpasswd
+# only restic/<account>/ (S04, S20); group-accessible, for maintenance. Caddy fronts it at /restic/. The accounts are
+# the manager's, in a directory that's setgid squirrel-restic; a reload rereads them.
+ExecStart=/usr/libexec/squirrel/rest-server --path /srv/squirrel/data/restic --listen 127.0.0.1:8085 --append-only --private-repos --group-accessible-repos --htpasswd-file /var/lib/squirrel/restic-auth/htpasswd
 # rest-server rereads its accounts on SIGHUP. systemctl sends it (as root, "+"), since kill(1) needs procps.
 ExecReload=+/usr/bin/systemctl kill --kill-whom=main --signal=SIGHUP squirrel-rest-server.service
 Restart=on-failure
@@ -32,10 +33,12 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 CapabilityBoundingSet=
+# Maintenance's job holds every repository's password: never rest-server's to read.
+InaccessiblePaths=-/var/lib/squirrel/maintenance-job -/var/lib/squirrel/manager -/var/lib/squirrel/identity
 # "-": on the first start the directory doesn't exist until ExecStartPre makes it (each command gets its own
 # namespace, so rest-server itself sees it).
 ReadWritePaths=-/srv/squirrel/data/restic
-UMask=0077
+UMask=0007
 
 [Install]
 WantedBy=multi-user.target

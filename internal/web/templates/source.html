@@ -25,6 +25,37 @@
   <pre>{{.Conn.Timer}}</pre>
 </section>
 <section class="card">
+  <h2>Backups kept</h2>
+  {{with .Row}}{{with .Maint}}
+  <p>{{if .Size}}{{size .Size}} on this unit.{{end}}
+  {{if not .Checked.IsZero}}Checked {{since .Checked}} ago ({{.Subset}} of the data read).{{end}}
+  {{if not .Attempted.IsZero}}The last maintenance removed {{.Removed}} snapshot{{if ne .Removed 1}}s{{end}}.{{end}}</p>
+  {{if .Err}}<p class="{{if .Waiting}}hint{{else}}error{{end}}">{{.Err}}</p>{{end}}
+  {{end}}{{end}}
+  {{if .ClientPolicy}}
+  <form method="post" action="/backups/sources/{{.Source.ID}}/retention">
+    <label for="ret">Keep</label>
+    <select id="ret" name="retention">
+      <option value="default"{{if ne .Source.Retention.Preset "inbox"}} selected{{end}}>14 daily, 8 weekly, 24 monthly, yearly forever</option>
+      <option value="inbox"{{if eq .Source.Retention.Preset "inbox"}} selected{{end}}>Everything from the last 30 days</option>
+    </select>
+    <button type="submit" class="secondary">Save</button>
+  </form>
+  <p class="hint">Applied by this unit: {{policy .ClientPolicy}}. Nothing from the last 14 days is ever deleted.</p>
+  {{else if .SetPolicies}}
+  <table>
+    <thead><tr><th>Set</th><th>Keeps</th><th>Removed last time</th></tr></thead>
+    <tbody>
+    {{range .SetPolicies}}<tr><td><code>{{.Set}}</code></td><td>{{policy .Policy}}</td><td>{{.Removed}}</td></tr>{{end}}
+    </tbody>
+  </table>
+  <p class="hint">A hub sends each set's policy with its backups; this unit applies the newest, and never deletes
+  anything from the last 14 days.</p>
+  {{else}}
+  <p class="hint">A hub sends each set's policy with its backups; this unit applies it at the next maintenance.</p>
+  {{end}}
+</section>
+<section class="card">
   <h2>Keep the repository password safe</h2>
   <p>Your backups can't be read without it. This unit keeps a copy, but keep the settings file somewhere safe as
   well (a password manager is good): if this unit is ever lost, it's what opens your backups.</p>

@@ -17,6 +17,35 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func TestPolicyTag(t *testing.T) {
+	for _, p := range []Policy{DefaultPolicy, {Within: "30d"}, {Daily: 7, Yearly: 3, Within: "2d"}} {
+		got, ok, err := ParsePolicyTag(p.Tag())
+		if !ok || err != nil || got != p {
+			t.Errorf("%+v: %s gave %+v %v %v", p, p.Tag(), got, ok, err)
+		}
+		if strings.ContainsAny(p.Tag(), ", ") {
+			t.Errorf("%s has a separator", p.Tag())
+		}
+	}
+	if DefaultPolicy.Tag() != "squirrel-keep:daily-14.weekly-8.monthly-24.yearly-all" {
+		t.Errorf("default: %s", DefaultPolicy.Tag())
+	}
+	if _, ok, err := ParsePolicyTag("squirrel-set:docs"); ok || err != nil {
+		t.Errorf("a set tag: %v %v", ok, err)
+	}
+	for _, bad := range []string{"squirrel-keep:", "squirrel-keep:daily-0", "squirrel-keep:daily-x", "squirrel-keep:last-3", "squirrel-keep:daily-1.daily-2", "squirrel-keep:within-3", "squirrel-keep:yearly-all.yearly-1"} {
+		if _, ok, err := ParsePolicyTag(bad); !ok || err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if got := (Policy{Daily: 1}).WithFloor(14); got != (Policy{Daily: 1, Within: "14d"}) {
+		t.Errorf("floor: %+v", got)
+	}
+	if got := (Policy{Within: "30d"}).WithFloor(14); got != (Policy{Within: "30d"}) {
+		t.Errorf("floor over a longer window: %+v", got)
+	}
+}
+
 func TestPolicy(t *testing.T) {
 	if got := DefaultPolicy.args(); !reflect.DeepEqual(got, []string{"--keep-daily", "14", "--keep-weekly", "8", "--keep-monthly", "24", "--keep-yearly", "unlimited"}) {
 		t.Errorf("default: %v", got)
@@ -104,7 +133,7 @@ func TestExitCodes(t *testing.T) {
 	if sum, err := r.Backup(context.Background(), repo, BackupOptions{Paths: []string{"/a"}}); !errors.Is(err, ErrIncomplete) || sum == nil {
 		t.Errorf("incomplete: %v %v", sum, err)
 	}
-	if err := r.Forget(context.Background(), repo, DefaultPolicy, nil, false); err == nil {
+	if _, err := r.Forget(context.Background(), repo, DefaultPolicy, nil); err == nil {
 		t.Error("forget without a set's tags ran")
 	}
 }
@@ -181,15 +210,18 @@ func TestReal(t *testing.T) {
 		}
 	}
 	// On the drive, retention runs; through rest-server, a source can't delete anything.
-	if err := r.Forget(ctx, local, Policy{Within: "1d"}, []string{"set:docs"}, true); err != nil {
-		t.Errorf("forget on the drive: %v", err)
+	if f, err := r.Forget(ctx, local, Policy{Within: "1d"}, []string{"set:docs"}); err != nil || f != (Forgotten{Kept: 1}) {
+		t.Errorf("forget on the drive: %+v %v", f, err)
+	}
+	if err := r.Prune(ctx, local); err != nil {
+		t.Errorf("prune on the drive: %v", err)
 	}
 	// A second snapshot on the same day: keeping one a day must delete the first, which append-only refuses.
 	os.WriteFile(filepath.Join(data, "docs", "b.txt"), []byte("more"), 0o644)
 	if _, err := r.Backup(ctx, remote, BackupOptions{Paths: []string{filepath.Join(data, "docs")}, Tags: []string{"set:docs"}, Host: "hub"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Forget(ctx, remote, Policy{Daily: 1}, []string{"set:docs"}, false); err == nil {
+	if _, err := r.Forget(ctx, remote, Policy{Daily: 1}, []string{"set:docs"}); err == nil {
 		t.Error("forget through an append-only rest-server succeeded")
 	}
 	if snaps, _ := r.Snapshots(ctx, remote); len(snaps) != 2 {
