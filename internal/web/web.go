@@ -24,6 +24,7 @@ import (
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -74,6 +75,8 @@ type Server struct {
 	// Pairing holds the hub's pairing code; PairClient is how a target reaches a hub (nil: the default).
 	Pairing    *pairing.Hub
 	PairClient *http.Client
+	// Alerts is the notification tracker; nil in tests that don't need it.
+	Alerts Alerts
 }
 
 // Handler returns the dashboard's routes.
@@ -117,6 +120,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	}
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
+	mux.Handle("GET /settings/notifications", s.requireLogin(http.HandlerFunc(s.notificationsPage)))
+	mux.Handle("POST /settings/notifications", s.requireLogin(http.HandlerFunc(s.saveNotifications)))
+	mux.Handle("POST /settings/notifications/test", s.requireLogin(http.HandlerFunc(s.testNotifications)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
 	mux.Handle("POST /settings/password", s.requireLogin(http.HandlerFunc(s.changePassword)))
 	return s.secure(mux), nil
@@ -124,7 +130,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":  func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy": describePolicy,
@@ -317,11 +323,17 @@ type pageData struct {
 	Row  *sourceRow
 	Self bool // the unit's own backups, on its own target
 	// Pairing: the hub's waiting code.
-	PairCode     string
-	PairExpires  time.Time
-	PairAddress  string // the hub's public address, for the target to reach it
-	SetPolicies  []maintain.SetRun
-	ClientPolicy *restic.Policy
+	PairCode    string
+	PairExpires time.Time
+	PairAddress string // the hub's public address, for the target to reach it
+	// Notifications.
+	Notify           config.Notify
+	HasNtfyToken     bool
+	HasEmailPassword bool
+	Problems         []notify.Known
+	Tests            []testResult
+	SetPolicies      []maintain.SetRun
+	ClientPolicy     *restic.Policy
 	// A hub's backups.
 	Job          *backup.Job
 	JobErr       string

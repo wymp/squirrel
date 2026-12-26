@@ -225,6 +225,25 @@ if in_unit 'runuser -u squirrel-restic -- cat /var/lib/squirrel/maintenance-job/
 fi
 echo "ok: maintenance pruned per the set's own policy as its own user, and rest-server still serves the repository"
 
+step "notifications: a webhook set up in the dashboard gets the test message"
+# A webhook receiver next to the repository (the python image has what it takes).
+docker exec -d "$web" python -c '
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        open("/tmp/hook.log", "ab").write(body + b"\n")
+        self.send_response(200); self.end_headers()
+http.server.HTTPServer(("", 8081), H).serve_forever()'
+sleep 1
+rev="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/notifications" | sed -n 's/.*name="revision" value="\([0-9]*\)".*/\1/p')"
+grep -q "^303" <<<"$(via "--data-urlencode revision=$rev --data-urlencode webhook=http://repo:8081/hook https://$id.local/settings/notifications")" \
+  || fail "couldn't save the notification settings"
+grep -q "webhook: sent" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar -c /tmp/jar -H 'Origin: https://$id.local' -X POST https://$id.local/settings/notifications/test")" \
+  || fail "the test notification wasn't sent"
+grep -q '"key":"test".*"unit":"'"$id"'"' <<<"$(docker exec "$web" cat /tmp/hook.log)" || fail "the webhook didn't get the test message"
+echo "ok: notifications reach a webhook set up in the dashboard"
+
 step "unattended update to 0.2.0"
 publish "$tmp/v2"
 in_unit 'apt-get update -qq && unattended-upgrade -v' > "$tmp/uu.log" 2>&1 || { cat "$tmp/uu.log"; fail "unattended-upgrade failed"; }

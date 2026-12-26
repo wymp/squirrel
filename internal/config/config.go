@@ -39,6 +39,61 @@ type Document struct {
 	Target       Target       `json:"target"`
 	Backups      Backups      `json:"backups"`
 	Updates      Updates      `json:"updates"`
+	Notify       Notify       `json:"notify,omitzero"`
+}
+
+// Notify is where problems are sent (S14, task 0045); empty fields are channels not in use. Secrets:
+// NtfyTokenSecret (optional) and EmailPasswordSecret.
+type Notify struct {
+	// Ntfy is an ntfy topic URL, like https://ntfy.sh/some-long-random-topic.
+	Ntfy string `json:"ntfy,omitempty"`
+	// Webhook gets a JSON POST per alert (a Home Assistant webhook trigger, for example).
+	Webhook string `json:"webhook,omitempty"`
+	Email   Email  `json:"email,omitzero"`
+}
+
+// Email is an SMTP server and the addresses to use; empty Host means no email.
+type Email struct {
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"` // 587 (STARTTLS) by default, 465 for TLS from the start
+	User string `json:"user,omitempty"`
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+}
+
+// Notification secrets.
+const (
+	NtfyTokenSecret     = "notify.ntfy_token"
+	EmailPasswordSecret = "notify.email_password"
+)
+
+var (
+	notifyURL = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+=-]*)?$`)
+	emailAddr = regexp.MustCompile(`^[^\s@<>"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
+)
+
+// Check validates the notification settings, with errors an owner can act on.
+func (n Notify) Check() error {
+	for _, u := range []struct{ name, url string }{{"the ntfy topic", n.Ntfy}, {"the webhook", n.Webhook}} {
+		if u.url != "" && !notifyURL.MatchString(u.url) {
+			return fmt.Errorf("%s isn't a web address like https://example.org/path", u.name)
+		}
+	}
+	e := n.Email
+	if e.Host == "" {
+		return nil
+	}
+	switch {
+	case !hostname.MatchString(e.Host):
+		return fmt.Errorf("the mail server %q isn't a host name", e.Host)
+	case e.Port < 0 || e.Port > 65535:
+		return fmt.Errorf("the mail server's port %d isn't a port", e.Port)
+	case !emailAddr.MatchString(e.From) || !emailAddr.MatchString(e.To):
+		return errors.New("email needs a From and a To address, like squirrel@example.org")
+	case strings.ContainsAny(e.User, "\r\n"):
+		return errors.New("the mail user name has a line break")
+	}
+	return nil
 }
 
 // Public is how a hub is reached from the internet (S09). Empty Name means LAN only. The DuckDNS token is a secret
@@ -447,6 +502,9 @@ func (d *Document) Validate() error {
 	}
 	if err := d.Backups.check(); err != nil {
 		errs = append(errs, fmt.Errorf("backups: %w", err))
+	}
+	if err := d.Notify.Check(); err != nil {
+		errs = append(errs, fmt.Errorf("notify: %w", err))
 	}
 	if !hhmm.MatchString(d.Updates.RestartWindow) {
 		errs = append(errs, fmt.Errorf("updates.restart_window %q: want HH:MM", d.Updates.RestartWindow))

@@ -1,5 +1,13 @@
 {{define "content"}}
 <h1>Overview</h1>
+{{if .Problems}}
+<section class="card bad">
+  <h2>Problems</h2>
+  <ul>{{range .Problems}}<li><strong>{{.Alert.Title}}</strong>: {{.Alert.Message}}</li>{{end}}</ul>
+  {{if not (or .Doc.Notify.Ntfy .Doc.Notify.Webhook .Doc.Notify.Email.Host)}}<p class="hint">Get told about problems
+  without checking here: <a href="/settings/notifications">set up notifications</a>.</p>{{end}}
+</section>
+{{end}}
 <section class="card">
   <h2>This unit</h2>
   <dl>

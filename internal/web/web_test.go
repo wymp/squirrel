@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -689,5 +691,56 @@ func TestPairing(t *testing.T) {
 	hub.h.ServeHTTP(w, r)
 	if w.Code != http.StatusGone {
 		t.Errorf("the endpoint without a code: %d", w.Code)
+	}
+}
+
+type fakeAlerts struct {
+	problems []notify.Known
+	tests    int
+}
+
+func (f *fakeAlerts) Problems() []notify.Known { return f.problems }
+func (f *fakeAlerts) Test(context.Context) map[string]error {
+	f.tests++
+	return map[string]error{"ntfy": nil, "email": errors.New("connection refused")}
+}
+
+func TestNotifications(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	fa := &fakeAlerts{problems: []notify.Known{{Alert: notify.Alert{Key: "backup:a:b", Title: "Backup failed", Message: "Docs to Grandma's: unreachable"}, First: time.Now()}}}
+	tt.srv.Alerts = fa
+	if body := tt.do(req{method: "GET", path: "/", cookie: sess}).Body.String(); !strings.Contains(body, "Docs to Grandma&#39;s: unreachable") || !strings.Contains(body, "set up notifications") {
+		t.Errorf("overview:\n%s", body)
+	}
+	rev := func() string { return strconv.FormatInt(tt.srv.Config.Get().Revision, 10) }
+	form := url.Values{"revision": {rev()}, "ntfy": {"https://ntfy.sh/squirrel-x7"}, "ntfy_token": {"tk_1"}, "webhook": {""},
+		"smtp_host": {"SMTP.Example.org"}, "smtp_port": {"465"}, "smtp_user": {"me"}, "smtp_password": {"pw"}, "from": {"squirrel@example.org"}, "to": {"me@example.org"}}
+	if w := tt.do(post("/settings/notifications", form, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d\n%s", w.Code, w.Body.String())
+	}
+	n := tt.srv.Config.Get().Notify
+	if n.Ntfy != "https://ntfy.sh/squirrel-x7" || n.Email.Host != "smtp.example.org" || n.Email.Port != 465 || tt.secrets[config.NtfyTokenSecret] != "tk_1" || tt.secrets[config.EmailPasswordSecret] != "pw" {
+		t.Fatalf("saved %+v", n)
+	}
+	// Empty secret fields keep the saved ones; turning a channel off forgets its secret.
+	form.Set("revision", rev())
+	form.Set("ntfy_token", "")
+	form.Set("smtp_password", "")
+	form.Set("ntfy", "")
+	tt.do(post("/settings/notifications", form, sess))
+	if tt.secrets[config.NtfyTokenSecret] != "" || tt.secrets[config.EmailPasswordSecret] != "pw" {
+		t.Errorf("secrets: %q %q", tt.secrets[config.NtfyTokenSecret], tt.secrets[config.EmailPasswordSecret])
+	}
+	for _, bad := range []url.Values{{"ntfy": {"javascript:alert(1)"}}, {"smtp_host": {"smtp.example.org"}, "to": {"x\r\nBcc: y@z.org"}, "from": {"a@b.org"}}, {"smtp_host": {"smtp.example.org"}, "smtp_port": {"x"}}} {
+		bad.Set("revision", rev())
+		if w := tt.do(post("/settings/notifications", bad, sess)); w.Code != http.StatusBadRequest {
+			t.Errorf("%v: %d", bad, w.Code)
+		}
+	}
+	w := tt.do(post("/settings/notifications/test", url.Values{}, sess))
+	if fa.tests != 1 || !strings.Contains(w.Body.String(), "ntfy: sent") || !strings.Contains(w.Body.String(), "email: connection refused") {
+		t.Errorf("test:\n%s", w.Body.String())
 	}
 }

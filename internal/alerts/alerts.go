@@ -1,0 +1,237 @@
+// Package alerts works out the unit's current problems from what it already records (task 0045) and hands them to
+// the notification tracker: backups that failed, were refused or are overdue; sources that stopped backing up to this
+// target; maintenance problems and shrunk backups; and reconcilers that keep failing (a certificate, Syncthing).
+package alerts
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/notify"
+	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/target"
+)
+
+// Thresholds.
+const (
+	// Overdue: no complete backup of a set to a target for this long (a daily schedule, with a day's slack).
+	Overdue = 36 * time.Hour
+	// Stale: a source with backups here hasn't sent one for this long.
+	Stale = 3 * 24 * time.Hour
+	// Grace for conditions that come and go: a reconciler failing, the target failing to reach a repository.
+	Grace = time.Hour
+)
+
+// Sources is where the problems come from; any may be nil on a unit without that part.
+type Sources struct {
+	Config       func() *config.Document
+	Job          func(ctx context.Context) (*backup.Job, error)
+	History      func(n int) ([]backup.Result, error)
+	TargetStatus func() map[string]target.SourceStatus
+	Maintenance  func() (*maintain.State, error)
+	Results      func() (map[string]reconcile.Result, int)
+	Now          func() time.Time
+}
+
+// Current returns the problems as they stand.
+func (s Sources) Current(ctx context.Context) []notify.Alert {
+	doc := s.Config()
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	var out []notify.Alert
+	add := func(a notify.Alert) { out = append(out, a) }
+
+	// A hub's backups: each set to each target, by its newest run.
+	if doc.Capabilities.SyncHub && s.Job != nil && s.History != nil {
+		if job, err := s.Job(ctx); err == nil && job != nil && len(job.Destinations) > 0 {
+			hist, _ := s.History(2000)
+			type pair struct{ set, dest string }
+			latest, lastOK, first, any := map[pair]backup.Result{}, map[pair]time.Time{}, map[pair]time.Time{}, map[pair]bool{}
+			for _, r := range hist {
+				p := pair{r.Set, r.Destination}
+				any[p] = true
+				if first[p].IsZero() || r.Start.Before(first[p]) {
+					first[p] = r.Start
+				}
+				if r.Start.After(latest[p].Start) || latest[p].Start.IsZero() {
+					latest[p] = r
+				}
+				if r.OK() && r.End.After(lastOK[p]) {
+					lastOK[p] = r.End
+				}
+			}
+			for _, set := range job.Sets {
+				for _, d := range job.Destinations {
+					p := pair{set.ID, d.ID}
+					if !any[p] {
+						continue // never run yet
+					}
+					where := fmt.Sprintf("%s to %s", set.Name, d.Name)
+					if r := latest[p]; !r.OK() {
+						title, why := "Backup failed", r.Err
+						switch {
+						case r.Refused != "":
+							title, why = "Backup refused", r.Refused+". If that's expected, use “I've checked: back up anyway” on the Backups page."
+						case r.Incomplete:
+							title, why = "Backup incomplete", "some files couldn't be read"
+						}
+						add(notify.Alert{Key: "backup:" + set.ID + ":" + d.ID, Title: title, Message: where + ": " + why})
+					}
+					since := lastOK[p]
+					if since.IsZero() {
+						since = first[p] // never complete: overdue a day and a half after the first try
+					}
+					if last := lastOK[p]; now.Sub(since) > Overdue {
+						msg := where + ": no complete backup yet."
+						if !last.IsZero() {
+							msg = fmt.Sprintf("%s: the last complete backup was %s ago.", where, ago(now.Sub(last)))
+						}
+						add(notify.Alert{Key: "overdue:" + set.ID + ":" + d.ID, Title: "Backups overdue", Message: msg})
+					}
+				}
+			}
+		}
+	}
+
+	// A target's sources.
+	if doc.Capabilities.BackupTarget {
+		names := map[string]string{}
+		for _, src := range doc.KeptSources() {
+			names[src.ID] = src.Name
+		}
+		if s.TargetStatus != nil {
+			status := s.TargetStatus()
+			for _, src := range doc.ServedSources() {
+				st, ok := status[src.ID]
+				switch {
+				case !ok:
+				case st.Err != "":
+					add(notify.Alert{Key: "source-error:" + src.ID, Title: "A repository can't be reached", Message: src.Name + ": " + st.Err, Grace: Grace})
+				case st.Snapshots > 0 && now.Sub(st.Last) > Stale:
+					add(notify.Alert{Key: "stale:" + src.ID, Title: "A source stopped backing up",
+						Message: fmt.Sprintf("%s's last backup here was %s ago.", src.Name, ago(now.Sub(st.Last)))})
+				}
+			}
+		}
+		if s.Maintenance != nil {
+			if st, err := s.Maintenance(); err == nil && st != nil {
+				ids := make([]string, 0, len(st.Sources))
+				for id := range st.Sources {
+					ids = append(ids, id)
+				}
+				sort.Strings(ids)
+				for _, id := range ids {
+					ss, name := st.Sources[id], names[id]
+					if name == "" {
+						continue // no longer a source here
+					}
+					if ss.Err != "" && !ss.Waiting && ss.Err != "no repository yet" {
+						add(notify.Alert{Key: "maintenance:" + id, Title: "Maintenance found a problem", Message: name + ": " + ss.Err})
+					}
+					for _, set := range ss.Shrunk {
+						add(notify.Alert{Key: "shrunk:" + id + ":" + set, Title: "A backup shrank",
+							Message: fmt.Sprintf("%s: the newest backup of %s is far smaller than the one before. If files weren't deleted on purpose, check it.", name, set)})
+					}
+				}
+			}
+		}
+	}
+
+	// Reconcilers that keep failing.
+	if s.Results != nil {
+		results, _ := s.Results()
+		names := make([]string, 0, len(results))
+		for n := range results {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if r := results[n]; r.Err != "" && n != "alerts" {
+				add(notify.Alert{Key: "reconciler:" + n, Title: titleFor(n), Message: r.Err, Grace: Grace})
+			}
+		}
+	}
+	return out
+}
+
+func titleFor(reconciler string) string {
+	switch reconciler {
+	case "caddy":
+		return "The web front door (HTTPS) has a problem"
+	case "syncthing":
+		return "Syncthing has a problem"
+	case "target":
+		return "The backup target has a problem"
+	case "backups":
+		return "Backups have a problem"
+	case "maintenance":
+		return "Maintenance has a problem"
+	}
+	return strings.ToUpper(reconciler[:1]) + reconciler[1:] + " has a problem"
+}
+
+func ago(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%d days", int(d.Hours()/24))
+	case d >= 2*time.Hour:
+		return fmt.Sprintf("%d hours", int(d.Hours()))
+	}
+	return d.Round(time.Minute).String()
+}
+
+// Channels builds the configured channels.
+func Channels(doc *config.Document, secrets interface{ Get(string) (string, bool) }) []notify.Channel {
+	var out []notify.Channel
+	n := doc.Notify
+	if n.Ntfy != "" {
+		tok, _ := secrets.Get(config.NtfyTokenSecret)
+		out = append(out, notify.Ntfy{URL: n.Ntfy, Token: tok})
+	}
+	if n.Webhook != "" {
+		out = append(out, notify.Webhook{URL: n.Webhook})
+	}
+	if e := n.Email; e.Host != "" {
+		pw, _ := secrets.Get(config.EmailPasswordSecret)
+		port := e.Port
+		if port == 0 {
+			port = 587
+		}
+		out = append(out, notify.Email{Host: e.Host, Port: port, User: e.User, Password: pw, From: e.From, To: e.To})
+	}
+	return out
+}
+
+// Reconciler sends the current problems through the tracker, each pass.
+type Reconciler struct {
+	Sources
+	Tracker *notify.Tracker
+}
+
+// Name implements reconcile.Reconciler.
+func (r *Reconciler) Name() string { return "alerts" }
+
+// Reconcile implements reconcile.Reconciler.
+func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
+	known, err := r.Tracker.Update(ctx, r.Current(ctx))
+	if err != nil {
+		return reconcile.Outcome{}, err
+	}
+	channels := 0
+	if r.Tracker.Channels != nil {
+		channels = len(r.Tracker.Channels())
+	}
+	msg := fmt.Sprintf("%d problem%s", len(known), map[bool]string{true: "", false: "s"}[len(known) == 1])
+	if channels == 0 {
+		msg += "; no notification channel set up"
+	}
+	return reconcile.Outcome{Message: msg}, nil
+}

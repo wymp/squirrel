@@ -17,12 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wymp/squirrel/internal/alerts"
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
@@ -101,7 +103,22 @@ func main() {
 		JobFile:   *maintenanceJob,
 		StateFile: *maintenanceState,
 	}
-	runner := reconcile.NewRunner(*interval,
+	tracker := &notify.Tracker{
+		Path:     filepath.Join(filepath.Dir(*configFile), "alerts.json"),
+		Unit:     string(unit.UnitID),
+		Channels: func() []notify.Channel { return alerts.Channels(store.Get(), secrets) },
+		Log:      log,
+	}
+	var runner *reconcile.Runner
+	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
+		Config:       store.Get,
+		Job:          backups.Job,
+		History:      func(n int) ([]backup.Result, error) { return backup.ReadHistory(*backupHistory, n) },
+		TargetStatus: targetRec.Status,
+		Maintenance:  maintenance.State,
+		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
+	}}
+	runner = reconcile.NewRunner(*interval,
 		&syncthing.Reconciler{
 			Config:   store.Get,
 			Secrets:  secrets,
@@ -121,6 +138,8 @@ func main() {
 			File:     *caddyfile,
 			Validate: caddy.ExecValidator(*caddyBinary),
 		},
+		// Last: it reports on the others.
+		alertsRec,
 	)
 	store.Subscribe(func(*config.Document) { runner.Trigger() })
 	go runner.Run(ctx)
@@ -146,6 +165,7 @@ func main() {
 		Backups:      backups,
 		Maintenance:  maintenance,
 		Pairing:      &pairing.Hub{},
+		Alerts:       tracker,
 		History: func(n int) ([]backup.Result, error) {
 			return backup.ReadHistory(*backupHistory, n)
 		},

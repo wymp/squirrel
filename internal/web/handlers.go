@@ -84,9 +84,11 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	results, passes := s.Results()
-	s.render(w, r, "overview", http.StatusOK, pageData{
-		Title: "Overview", Nav: "overview", Results: results, Passes: passes, Doc: s.Config.Get(),
-	})
+	d := pageData{Title: "Overview", Nav: "overview", Results: results, Passes: passes, Doc: s.Config.Get()}
+	if s.Alerts != nil {
+		d.Problems = s.Alerts.Problems()
+	}
+	s.render(w, r, "overview", http.StatusOK, d)
 }
 
 func (s *Server) syncthingPage(w http.ResponseWriter, r *http.Request) {

@@ -365,7 +365,8 @@ For people who already run a Syncthing hub and an off-site copy:
 - **Notifications (S14).** Events: backup failed or overdue (per source and target), drive missing or failing
   (SMART) or nearly full, target unreachable, a source that stopped backing up, certificate or DDNS problems, updates
   applied. They go by email, push notification (ntfy) or webhook, with optional Home Assistant integration (webhook or
-  MQTT).
+  MQTT). As built (task 0045): problems are derived each pass from what the unit records, each with a stable key; a
+  problem is sent once, daily while it lasts, and "resolved" when it clears.
 - **Metrics (S19).** A Prometheus `/metrics` endpoint, behind a token: system (disk, CPU, memory, temperature), drive
   health, Syncthing status, and backup metrics (last success per set and target, repository sizes, check results). For
   owners who run their own monitoring.

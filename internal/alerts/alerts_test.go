@@ -1,0 +1,98 @@
+package alerts
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/target"
+)
+
+func TestCurrent(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	doc := config.Default("squirrel-0a1b2c3d")
+	doc.Capabilities.SyncHub, doc.Capabilities.BackupTarget = true, true
+	doc.Target.Sources = []config.Source{
+		{ID: "laptop-aaaaaa", Name: "Laptop", Kind: config.SourceClient},
+		{ID: "old-bbbbbb", Name: "Old", Kind: config.SourceClient, Revoked: true},
+	}
+	job := &backup.Job{
+		Sets:         []backup.Set{{ID: "docs", Name: "Docs"}, {ID: "pics", Name: "Pictures"}, {ID: "new", Name: "New"}, {ID: "never", Name: "Never"}},
+		Destinations: []backup.JobDest{{ID: "gma", Name: "Grandma's"}},
+	}
+	run := func(set string, ago time.Duration, ok bool, refused string) backup.Result {
+		r := backup.Result{Set: set, Destination: "gma", Start: now.Add(-ago), End: now.Add(-ago + time.Minute)}
+		if ok {
+			r.Snapshot = "abc"
+		} else if refused != "" {
+			r.Refused = refused
+		} else {
+			r.Err = "unreachable"
+		}
+		return r
+	}
+	hist := []backup.Result{
+		run("docs", 50*time.Hour, true, ""), run("docs", 2*time.Hour, false, ""), // failed, and overdue
+		run("pics", 3*time.Hour, false, "the set shrank"), run("pics", 26*time.Hour, true, ""), // refused, not overdue yet
+		run("new", time.Hour, false, ""),      // failed; never complete, but only an hour old
+		run("never", 40*time.Hour, false, ""), // never complete for a day and a half
+	}
+	s := Sources{
+		Config:  func() *config.Document { return doc },
+		Job:     func(context.Context) (*backup.Job, error) { return job, nil },
+		History: func(int) ([]backup.Result, error) { return hist, nil },
+		TargetStatus: func() map[string]target.SourceStatus {
+			return map[string]target.SourceStatus{
+				"laptop-aaaaaa":     {Snapshots: 4, Last: now.Add(-4 * 24 * time.Hour)},
+				config.SelfSourceID: {Err: "connection refused"},
+			}
+		},
+		Maintenance: func() (*maintain.State, error) {
+			return &maintain.State{Sources: map[string]*maintain.SourceState{
+				"laptop-aaaaaa": {Err: "check (1/12 of the data): pack abc is damaged", Shrunk: []string{"/home/sam"}},
+				"old-bbbbbb":    {Err: "a backup was running; the next pass tries again", Waiting: true},
+				"gone-cccccc":   {Err: "x"},
+			}}, nil
+		},
+		Results: func() (map[string]reconcile.Result, int) {
+			return map[string]reconcile.Result{"caddy": {Err: "validate: bad"}, "alerts": {Err: "ignored"}, "syncthing": {}}, 1
+		},
+		Now: func() time.Time { return now },
+	}
+	var keys []string
+	byKey := map[string]string{}
+	for _, a := range s.Current(context.Background()) {
+		keys = append(keys, a.Key)
+		byKey[a.Key] = a.Title + ": " + a.Message
+	}
+	sort.Strings(keys)
+	want := []string{
+		"backup:docs:gma", "backup:never:gma", "backup:new:gma", "backup:pics:gma",
+		"maintenance:laptop-aaaaaa", "overdue:docs:gma", "overdue:never:gma",
+		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa",
+	}
+	if strings.Join(keys, " ") != strings.Join(want, " ") {
+		t.Errorf("keys:\n got %v\nwant %v", keys, want)
+	}
+	for key, want := range map[string]string{
+		"backup:pics:gma":     "Backup refused: Pictures to Grandma's: the set shrank. If that's expected",
+		"overdue:docs:gma":    "the last complete backup was 2 days ago",
+		"overdue:never:gma":   "no complete backup yet",
+		"stale:laptop-aaaaaa": "Laptop's last backup here was 4 days ago",
+	} {
+		if !strings.Contains(byKey[key], want) {
+			t.Errorf("%s: %q", key, byKey[key])
+		}
+	}
+	doc.Capabilities.SyncHub, doc.Capabilities.BackupTarget = false, false
+	s.Results = nil
+	if got := s.Current(context.Background()); len(got) != 0 {
+		t.Errorf("neither capability: %+v", got)
+	}
+}
