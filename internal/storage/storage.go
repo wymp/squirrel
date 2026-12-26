@@ -88,6 +88,8 @@ type State struct {
 	Mode string `json:"mode,omitempty"`
 	// Degraded: the owner agreed to run a mirror with a drive missing, until it's back (S28).
 	Degraded bool `json:"degraded,omitempty"`
+	// Replacing is a drive replacement under way.
+	Replacing *Replacement `json:"replacing,omitempty"`
 }
 
 // Pool modes.
@@ -534,6 +536,10 @@ func (p *Pool) lvmNumber(ctx context.Context, args ...string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// The number is the last line; warnings (a missing drive's, say) come before it.
+	if i := strings.LastIndexByte(out, '\n'); i >= 0 {
+		out = out[i+1:]
+	}
 	v, err := strconv.ParseFloat(strings.TrimSpace(out), 64)
 	if err != nil {
 		return 0, fmt.Errorf("storage: lvm %s: %q isn't a number", args[0], out)
@@ -953,7 +959,14 @@ type Status struct {
 	Degraded bool           `json:"degraded,omitempty"`
 	// Synced is how much of a mirror's copy is up to date, in percent (100 when it's whole).
 	Synced float64 `json:"synced,omitempty"`
+	// Replacing is a drive replacement under way, and Moved how much of a linear pool's data is off the old drive,
+	// in percent.
+	Replacing *Replacement `json:"replacing,omitempty"`
+	Moved     float64      `json:"moved,omitempty"`
 }
+
+// Leaving reports whether the member is the drive being replaced.
+func (s *Status) Leaving(uuid string) bool { return s.Replacing != nil && s.Replacing.Old == uuid }
 
 // CanDegrade reports whether the owner may start a mirror without its missing drive.
 func (s *Status) CanDegrade() bool {
@@ -982,19 +995,21 @@ func (p *Pool) Status(ctx context.Context) (*Status, error) {
 	if err != nil || st == nil {
 		return &Status{}, err
 	}
-	s := &Status{Prepared: true, Volume: st.Volume, Mode: st.Mode, Degraded: st.Degraded}
+	s := &Status{Prepared: true, Volume: st.Volume, Mode: st.Mode, Degraded: st.Degraded, Replacing: st.Replacing}
+	missing := ""
 	for _, m := range st.Drives {
 		ms := MemberStatus{Member: m}
 		if dev, err := p.findDrive(ctx, m.UUID, time.Time{}); err == nil {
 			ms.Present, ms.Device = true, dev
 		} else {
-			s.Problem = "a drive is missing: " + m.Describe()
+			missing = m.Describe()
+			s.Problem = "a drive is missing: " + missing
 		}
 		s.Drives = append(s.Drives, ms)
 	}
 	if mounted, err := p.mounted(); err == nil && mounted != "" {
 		if s.Problem != "" && st.Degraded {
-			s.Problem = "the mirror is running on one drive; " + strings.TrimPrefix(s.Problem, "a ")
+			s.Problem = "the mirror is running on one drive, without " + missing
 		}
 		if err := p.checkMarker(st); err != nil {
 			s.Problem = err.Error()
@@ -1003,6 +1018,10 @@ func (p *Pool) Status(ctx context.Context) (*Status, error) {
 			if st.Mode == ModeMirror {
 				if v, err := p.lvmNumber(ctx, "lvs", "-o", "copy_percent", VG+"/"+LV); err == nil {
 					s.Synced = float64(v)
+				}
+			} else if st.Replacing != nil {
+				if v, err := p.lvmNumber(ctx, "lvs", "-a", "-o", "copy_percent", "--select", "lv_name=~^pvmove", VG); err == nil {
+					s.Moved = float64(v)
 				}
 			}
 			var fs syscall.Statfs_t

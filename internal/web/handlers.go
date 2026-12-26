@@ -17,7 +17,56 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, "login", http.StatusOK, pageData{Title: "Log in", FirstRun: !s.hasPassword()})
+	reset := r.URL.Query().Get("reset") != "" && s.hasPassword()
+	s.render(w, r, "login", http.StatusOK, pageData{Title: "Log in", FirstRun: !s.hasPassword(), Reset: reset})
+}
+
+// resetPassword forgets the admin password once the setup code from the unit card is given (tasks 0018, 0047): every
+// session ends, the one who reset it is logged in, and they choose a new password as on the first run.
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
+	client := clientIP(r)
+	fail := func(status int, msg string) {
+		s.render(w, r, "login", status, pageData{Title: "Log in", Reset: true, Error: msg})
+	}
+	if ok, wait := s.Limiter.Allow(client); !ok {
+		w.Header().Set("Retry-After", itoa(int(wait.Seconds())+1))
+		s.Log.Warn("password reset refused: rate limited", "client", client, "retry_in", wait.Round(time.Second))
+		fail(http.StatusTooManyRequests, "Too many wrong attempts. Try again in "+wait.Round(time.Second).String()+".")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	ok, err := s.CheckSetupCode(r.Context(), r.PostFormValue("secret"))
+	if err != nil {
+		s.Log.Error("checking the setup code", "err", err)
+		fail(http.StatusInternalServerError, "The unit couldn't check the setup code. Try again in a minute.")
+		return
+	}
+	if !ok {
+		s.Limiter.Failure(client)
+		s.Log.Warn("password reset failed", "client", client)
+		fail(http.StatusUnauthorized, "That isn't this unit's setup code.")
+		return
+	}
+	s.Limiter.Success(client)
+	if err := s.Sessions.DeleteAll(); err != nil {
+		s.Log.Error("ending sessions", "err", err)
+		fail(http.StatusInternalServerError, "Couldn't reset the password. Try again.")
+		return
+	}
+	if err := s.Secrets.Set(PasswordSecret, ""); err != nil {
+		s.Log.Error("forgetting the password", "err", err)
+		fail(http.StatusInternalServerError, "Couldn't reset the password. Try again.")
+		return
+	}
+	token, err := s.Sessions.Create()
+	if err != nil {
+		s.Log.Error("creating a session", "err", err)
+		fail(http.StatusInternalServerError, "The password was reset; log in with the setup code.")
+		return
+	}
+	s.setSession(w, token)
+	s.Log.Warn("admin password reset with the setup code", "client", client)
+	http.Redirect(w, r, "/settings/password", http.StatusSeeOther)
 }
 
 // login checks the admin password, or, before one is set, the setup code from the unit card.

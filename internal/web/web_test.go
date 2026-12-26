@@ -1,10 +1,14 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/backup"
@@ -24,8 +30,10 @@ import (
 	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/storage"
+	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
+	"github.com/wymp/squirrel/internal/updates"
 )
 
 const (
@@ -90,6 +98,7 @@ type req struct {
 	site         string // Sec-Fetch-Site; "" sends none
 	origin       string
 	headers      map[string]string
+	raw          string // a body other than a form (its Content-Type in headers)
 }
 
 func (tt *tester) do(r req) *httptest.ResponseRecorder {
@@ -97,6 +106,8 @@ func (tt *tester) do(r req) *httptest.ResponseRecorder {
 	var body io.Reader
 	if r.form != nil {
 		body = strings.NewReader(r.form.Encode())
+	} else if r.raw != "" {
+		body = strings.NewReader(r.raw)
 	}
 	hr := httptest.NewRequest(r.method, "https://"+unitID+".local"+r.path, body)
 	hr.RemoteAddr = "127.0.0.1:40000" // Caddy
@@ -892,7 +903,7 @@ func (f *fakeStorage) Prepare(_ context.Context, device, suffix string) error {
 	}
 	f.prepared = append(f.prepared, device+" "+suffix)
 	f.status = storage.Status{Prepared: true, Mounted: true, Size: 2e12, Free: 1e12,
-		Drives: []storage.MemberStatus{{Member: storage.Member{Model: "Expansion HDD", Serial: "NAAB1", Size: 2e12}, Present: true}}}
+		Drives: []storage.MemberStatus{{Member: storage.Member{UUID: "uu-1", Model: "Expansion HDD", Serial: "NAAB1", Size: 2e12}, Present: true}}}
 	return nil
 }
 
@@ -901,10 +912,16 @@ func (f *fakeStorage) Add(_ context.Context, device, mode, suffix string) error 
 		return f.err
 	}
 	f.prepared = append(f.prepared, "add "+device+" "+mode+" "+suffix)
-	f.status.Drives = append(f.status.Drives, storage.MemberStatus{Member: storage.Member{Model: "Second"}, Present: true})
+	f.status.Drives = append(f.status.Drives, storage.MemberStatus{Member: storage.Member{UUID: "uu-2", Model: "Second"}, Present: true})
 	if mode == storage.ModeMirror {
 		f.status.Mode, f.status.Synced = storage.ModeMirror, 42
 	}
+	return nil
+}
+
+func (f *fakeStorage) Replace(_ context.Context, old, device, suffix string) error {
+	f.prepared = append(f.prepared, "replace "+old+" "+device+" "+suffix)
+	f.status.Replacing = &storage.Replacement{Old: old, New: "uu-3"}
 	return nil
 }
 
@@ -981,6 +998,55 @@ func TestStorage(t *testing.T) {
 	if page := tt.do(req{method: "GET", path: "/settings/storage?degraded=1", cookie: sess}).Body.String(); !strings.Contains(page, "running on one drive") || strings.Contains(page, "Start without it") {
 		t.Errorf("degraded page:\n%s", page)
 	}
+	// Replacing the missing half: it's offered, with the drives to erase.
+	if !strings.Contains(page, `action="/settings/storage/replace"`) || !strings.Contains(page, `name="old" value="uu-1"`) || !strings.Contains(page, `value="/dev/sdb"`) {
+		t.Errorf("replacing isn't offered:\n%s", page)
+	}
+	if w := tt.do(post("/settings/storage/replace", url.Values{"old": {"uu-1"}, "device": {"/dev/sdb"}, "key_suffix": {"ABCD"}}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("unconfirmed: %d", w.Code)
+	}
+	w = tt.do(post("/settings/storage/replace", url.Values{"old": {"uu-1"}, "device": {"/dev/sdb"}, "erase": {"yes"}, "key_suffix": {"ABCD"}}, sess))
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/settings/storage?replaced=1" || fs.prepared[len(fs.prepared)-1] != "replace uu-1 /dev/sdb ABCD" {
+		t.Fatalf("replace: %d %s %v", w.Code, w.Header().Get("Location"), fs.prepared)
+	}
+	// A drive that's there leaves later; while it does, it says so, and no other replacement starts.
+	fs.status.Drives[0].Present, fs.status.Problem, fs.status.Degraded = true, "", false
+	page = tt.do(req{method: "GET", path: "/settings/storage?replacing=1", cookie: sess}).Body.String()
+	if !strings.Contains(page, "leaving</td>") || !strings.Contains(page, "A drive is being replaced") || strings.Contains(page, `action="/settings/storage/replace"`) {
+		t.Errorf("while replacing:\n%s", page)
+	}
+}
+
+func TestUpdates(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	st := &updates.Status{RebootRequired: true, Packages: []string{"linux-image-rpi-v8"}, LastCheck: time.Now().Add(-time.Hour),
+		LastRun: time.Now().Add(-time.Hour), Errors: []string{"Installing the upgrades failed!"}}
+	var reboots []string
+	tt.srv.UpdateStatus = func() *updates.Status { return st }
+	tt.srv.Reboot = func(_ context.Context, reason string) error { reboots = append(reboots, reason); return nil }
+	page := tt.do(req{method: "GET", path: "/settings/updates", cookie: sess}).Body.String()
+	if !strings.Contains(page, "needs a restart (linux-image-rpi-v8)") || !strings.Contains(page, "The unit restarts at") ||
+		!strings.Contains(page, "Installing the upgrades failed!") || !strings.Contains(page, `value="04:00"`) {
+		t.Errorf("page:\n%s", page)
+	}
+	rev := strconv.FormatInt(tt.srv.Config.Get().Revision, 10)
+	if w := tt.do(post("/settings/updates", url.Values{"revision": {rev}, "window": {"25:00"}}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("a bad time: %d", w.Code)
+	}
+	if w := tt.do(post("/settings/updates", url.Values{"revision": {rev}, "window": {"03:15"}}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d", w.Code)
+	}
+	if u := tt.srv.Config.Get().Updates; u.AutoRestart || u.RestartWindow != "03:15" {
+		t.Errorf("saved %+v", u)
+	}
+	if page := tt.do(req{method: "GET", path: "/settings/updates", cookie: sess}).Body.String(); !strings.Contains(page, "Automatic restarts are off") {
+		t.Error("off isn't shown")
+	}
+	if w := tt.do(post("/settings/updates/restart", url.Values{}, sess)); w.Code != http.StatusSeeOther || len(reboots) != 1 {
+		t.Errorf("restart now: %d %v", w.Code, reboots)
+	}
 }
 
 type fakeAlerts struct {
@@ -1031,5 +1097,209 @@ func TestNotifications(t *testing.T) {
 	w := tt.do(post("/settings/notifications/test", url.Values{}, sess))
 	if fa.tests != 1 || !strings.Contains(w.Body.String(), "ntfy: sent") || !strings.Contains(w.Body.String(), "email: connection refused") {
 		t.Errorf("test:\n%s", w.Body.String())
+	}
+}
+
+func multipartPost(t *testing.T, path, cookie string, fields, files map[string]string) req {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		mw.WriteField(k, v)
+	}
+	for k, v := range files {
+		fw, _ := mw.CreateFormFile(k, k+".txt")
+		fw.Write([]byte(v))
+	}
+	mw.Close()
+	return req{method: "POST", path: path, cookie: cookie, site: "same-origin", raw: buf.String(), headers: map[string]string{"Content-Type": mw.FormDataContentType()}}
+}
+
+func TestSyncthingImport(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	var got []string
+	tt.srv.SyncthingImport = func(_ context.Context, cert, key, cfg string) (*syncthing.ImportResult, error) {
+		got = append(got, cert+"|"+key+"|"+cfg)
+		if cfg == "other" {
+			return nil, fmt.Errorf("helper: %w", syncthing.ErrNotSameDevice)
+		}
+		return &syncthing.ImportResult{DeviceID: "OLDHUB1-AAAA", Devices: 3, Folders: []syncthing.ImportedFolder{{ID: "docs", Label: "Docs", Old: "/mnt/disk/Docs", New: "/srv/squirrel/data/sync/Docs"}}}, nil
+	}
+	if page := tt.do(req{method: "GET", path: "/settings/syncthing", cookie: sess}).Body.String(); !strings.Contains(page, `enctype="multipart/form-data"`) {
+		t.Errorf("page:\n%s", page)
+	}
+	files := map[string]string{"cert": "C", "key": "K", "config": "X"}
+	// Not a hub yet: refused.
+	if w := tt.do(multipartPost(t, "/settings/syncthing", sess, map[string]string{"confirm": "yes"}, files)); w.Code != http.StatusNotFound || len(got) != 0 {
+		t.Errorf("not a hub: %d", w.Code)
+	}
+	if _, err := tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error { d.Capabilities.SyncHub = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if w := tt.do(multipartPost(t, "/settings/syncthing", sess, nil, files)); w.Code != http.StatusBadRequest || len(got) != 0 {
+		t.Errorf("unconfirmed: %d", w.Code)
+	}
+	if w := tt.do(multipartPost(t, "/settings/syncthing", sess, map[string]string{"confirm": "yes"}, map[string]string{"cert": "C"})); w.Code != http.StatusBadRequest || len(got) != 0 {
+		t.Errorf("one file: %d", w.Code)
+	}
+	w := tt.do(multipartPost(t, "/settings/syncthing", sess, map[string]string{"confirm": "yes"}, files))
+	if w.Code != http.StatusOK || len(got) != 1 || got[0] != "C|K|X" || !strings.Contains(w.Body.String(), "OLDHUB1-AAAA") ||
+		!strings.Contains(w.Body.String(), "/srv/squirrel/data/sync/Docs") {
+		t.Errorf("import: %d %v\n%s", w.Code, got, w.Body.String())
+	}
+	files["config"] = "other"
+	if w := tt.do(multipartPost(t, "/settings/syncthing", sess, map[string]string{"confirm": "yes"}, files)); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "are all three files from the same Syncthing") {
+		t.Errorf("mismatch: %d\n%s", w.Code, w.Body.String())
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	tt.srv.Metrics = func(_ context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, "squirrel_info 1\n")
+		return err
+	}
+	scrape := func(token string) *httptest.ResponseRecorder {
+		r := req{method: "GET", path: "/metrics"}
+		if token != "" {
+			r.headers = map[string]string{"Authorization": "Bearer " + token}
+		}
+		return tt.do(r)
+	}
+	if w := scrape("anything"); w.Code != http.StatusNotFound {
+		t.Errorf("off: %d", w.Code)
+	}
+	if page := tt.do(req{method: "GET", path: "/settings/notifications", cookie: sess}).Body.String(); !strings.Contains(page, `value="new"`) || !strings.Contains(page, "Turn on") {
+		t.Errorf("off page:\n%s", page)
+	}
+	w := tt.do(post("/settings/metrics", url.Values{"action": {"new"}}, sess))
+	token, _ := tt.secrets.Get(MetricsTokenSecret)
+	if w.Code != http.StatusSeeOther || len(token) < 30 {
+		t.Fatalf("turn on: %d %q", w.Code, token)
+	}
+	if page := tt.do(req{method: "GET", path: "/settings/notifications?metrics=on", cookie: sess}).Body.String(); !strings.Contains(page, token) || !strings.Contains(page, "/metrics</code>") {
+		t.Errorf("on page:\n%s", page)
+	}
+	if w := scrape(""); w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("no token: %d", w.Code)
+	}
+	if w := scrape("wrong"); w.Code != http.StatusUnauthorized {
+		t.Errorf("wrong token: %d", w.Code)
+	}
+	if w := scrape(token); w.Code != http.StatusOK || w.Body.String() != "squirrel_info 1\n" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain; version=0.0.4") {
+		t.Errorf("scrape: %d %q", w.Code, w.Body.String())
+	}
+	// A new token replaces the old; off turns it all off.
+	tt.do(post("/settings/metrics", url.Values{"action": {"new"}}, sess))
+	if w := scrape(token); w.Code != http.StatusUnauthorized {
+		t.Errorf("old token: %d", w.Code)
+	}
+	tt.do(post("/settings/metrics", url.Values{"action": {"off"}}, sess))
+	if w := scrape(token); w.Code != http.StatusNotFound {
+		t.Errorf("turned off: %d", w.Code)
+	}
+	tt.do(post("/settings/metrics", url.Values{"action": {"new"}}, ""))
+	if token, _ := tt.secrets.Get(MetricsTokenSecret); token != "" {
+		t.Error("turned on without logging in")
+	}
+}
+
+func TestPasswordReset(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	other := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	if page := tt.do(req{method: "GET", path: "/login"}).Body.String(); !strings.Contains(page, `href="/login?reset=1"`) {
+		t.Errorf("no way to reset:\n%s", page)
+	}
+	if page := tt.do(req{method: "GET", path: "/login?reset=1"}).Body.String(); !strings.Contains(page, `action="/login/reset"`) {
+		t.Errorf("reset page:\n%s", page)
+	}
+	if w := tt.do(post("/login/reset", url.Values{"secret": {"wrong-code-xx"}}, "")); w.Code != http.StatusUnauthorized {
+		t.Errorf("wrong code: %d", w.Code)
+	}
+	if !tt.srv.hasPassword() || !tt.srv.loggedIn(httptestReq(other)) {
+		t.Fatal("a wrong code changed something")
+	}
+	w := tt.do(post("/login/reset", url.Values{"secret": {setupCode}}, ""))
+	sess := sessionOf(w)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/settings/password" || sess == "" {
+		t.Fatalf("reset: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if tt.srv.hasPassword() || tt.srv.loggedIn(httptestReq(other)) {
+		t.Error("the old password or session survived")
+	}
+	// As on the first run: choose a password, then it's the one that works.
+	if w := tt.do(post("/settings/password", url.Values{"password": {goodPw + "2"}, "again": {goodPw + "2"}}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("new password: %d", w.Code)
+	}
+	if w := tt.do(post("/login", url.Values{"secret": {goodPw}}, "")); w.Code != http.StatusUnauthorized {
+		t.Errorf("the old password still works: %d", w.Code)
+	}
+}
+
+func httptestReq(session string) *http.Request {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: session})
+	return r
+}
+
+func TestRecoveryKit(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	_, err := tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.SyncHub = true
+		pub, _, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			return err
+		}
+		sshPub, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			return err
+		}
+		d.Backups.Relayed = []config.RelayedTarget{{ID: "squirrel-b0b0b0b0", Name: "Brother's", Key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))}}
+		d.Backups.Destinations = []config.Destination{
+			{ID: "gma", Name: "Grandma's", URL: "rest:https://gma.example.org:8443/restic/hub-1/", User: "hub-1"},
+			{ID: "bro", Name: "Brother's", URL: "rest:http://127.0.0.1:8080/targets/squirrel-b0b0b0b0/restic/hub-2/", User: "hub-2", Relay: "squirrel-b0b0b0b0"},
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt.secrets.Set(config.DestRESTSecret("gma"), "rest/pw?1")
+	tt.secrets.Set(config.DestRepoSecret("gma"), "repo-pw-1")
+	tt.secrets.Set(config.DestRESTSecret("bro"), "rest-pw-2")
+	tt.secrets.Set(config.DestRepoSecret("bro"), "repo-pw-2")
+	page := tt.do(req{method: "GET", path: "/settings/recovery", cookie: sess}).Body.String()
+	for _, want := range []string{
+		"Recovery kit for " + unitID, "Grandma&#39;s", "repo-pw-1", "rest/pw?1",
+		// Credentials are escaped in the repository URL.
+		"rest:https://hub-1:rest%2Fpw%3F1@gma.example.org:8443/restic/hub-1/",
+		// A relayed target is restored from its own network.
+		"rest:https://squirrel-b0b0b0b0.local/restic/hub-2/", "on the target's own network",
+		"You haven't kept a copy of this kit",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(page)
+	}
+	if w := tt.do(post("/settings/recovery/saved", url.Values{}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("saved: %d", w.Code)
+	}
+	doc := tt.srv.Config.Get()
+	if !doc.RecoveryKit.Current(doc) {
+		t.Errorf("not recorded: %+v", doc.RecoveryKit)
+	}
+	if page := tt.do(req{method: "GET", path: "/settings/recovery?saved=1", cookie: sess}).Body.String(); strings.Contains(page, "You haven't kept") {
+		t.Error("still asks after keeping it")
 	}
 }

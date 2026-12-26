@@ -14,6 +14,7 @@ type Storage interface {
 	Status(ctx context.Context) (*storage.Status, error)
 	Prepare(ctx context.Context, device, keySuffix string) error
 	Add(ctx context.Context, device, mode, keySuffix string) error
+	Replace(ctx context.Context, old, device, keySuffix string) error
 	AllowDegraded(ctx context.Context) error
 }
 
@@ -30,8 +31,8 @@ func (s *Server) storageData(ctx context.Context, d *pageData) {
 		return
 	}
 	d.Pool = st
-	// Drives to prepare, or to add once the pool is up.
-	if !st.Prepared || (st.Mounted && st.Mode != storage.ModeMirror) {
+	// Drives to prepare, or to add or replace with once the pool is up.
+	if !st.Prepared || st.Mounted {
 		if d.Drives, err = s.Storage.Drives(ctx); err != nil {
 			s.Log.Error("listing drives", "err", err)
 			d.StorageErr = "Couldn't list the drives."
@@ -48,6 +49,10 @@ func (s *Server) storagePage(w http.ResponseWriter, r *http.Request) {
 		notice = "The drive is added: its space is part of the data volume now."
 	case r.URL.Query().Get("added") == "mirror":
 		notice = "The drive is added: the mirror is copying the data onto it, which takes a while. Until it's done, losing the first drive still loses the data."
+	case r.URL.Query().Get("replacing") != "":
+		notice = "The new drive is in: the data is copying onto it, and the old drive leaves the pool when that's done. Keep both connected until then."
+	case r.URL.Query().Get("replaced") != "":
+		notice = "The new drive is in the missing drive's place: the mirror is copying the data onto it, and the missing drive is no longer part of the pool."
 	case r.URL.Query().Get("degraded") != "":
 		notice = "The mirror carries on with the drive that's left. Put the missing one back, or replace it, soon: one more failure loses the data."
 	}
@@ -122,6 +127,46 @@ func (s *Server) addDrive(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Log.Info("drive added", "device", device, "mode", mode)
 	http.Redirect(w, r, "/settings/storage?added="+mode, http.StatusSeeOther)
+}
+
+// replaceDrive erases the chosen drive and puts it in the place of a pool drive (task 0058).
+func (s *Server) replaceDrive(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	old, device, suffix := r.PostFormValue("old"), r.PostFormValue("device"), strings.TrimSpace(r.PostFormValue("key_suffix"))
+	switch {
+	case s.Storage == nil:
+		s.renderStorage(w, r, http.StatusNotFound, "This unit can't manage drives.", "")
+		return
+	case old == "":
+		s.renderStorage(w, r, http.StatusBadRequest, "Choose the drive to replace.", "")
+		return
+	case device == "":
+		s.renderStorage(w, r, http.StatusBadRequest, "Choose the new drive.", "")
+		return
+	case r.PostFormValue("erase") != "yes":
+		s.renderStorage(w, r, http.StatusBadRequest, "Confirm that everything on the new drive may be erased.", "")
+		return
+	}
+	// Whether the old drive is there decides what happens; read it before it changes.
+	present := false
+	if st, err := s.Storage.Status(r.Context()); err == nil {
+		for _, d := range st.Drives {
+			if d.UUID == old {
+				present = d.Present
+			}
+		}
+	}
+	if err := s.Storage.Replace(r.Context(), old, device, suffix); err != nil {
+		s.Log.Error("replacing a drive", "old", old, "device", device, "err", err)
+		s.renderStorage(w, r, http.StatusBadRequest, "The drive wasn't replaced: "+helperMessage(err)+".", "")
+		return
+	}
+	s.Log.Info("drive replacement started", "old", old, "device", device)
+	if present {
+		http.Redirect(w, r, "/settings/storage?replacing=1", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings/storage?replaced=1", http.StatusSeeOther)
 }
 
 // allowDegraded starts a mirror without its missing drive, once the owner confirms.

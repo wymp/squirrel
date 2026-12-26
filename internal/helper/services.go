@@ -2,8 +2,10 @@ package helper
 
 import (
 	"context"
+	"time"
 
 	"github.com/wymp/squirrel/internal/storage"
+	"github.com/wymp/squirrel/internal/syncthing"
 )
 
 // Services controls squirrel's systemd services through the helper, for reconcilers.
@@ -70,6 +72,20 @@ func (s Storage) Add(ctx context.Context, device, mode, keySuffix string) error 
 	return s.Client.Call(ctx, "storage.add", AddArgs{PrepareArgs: PrepareArgs{Device: device, KeySuffix: keySuffix}, Mode: mode}, nil)
 }
 
+// Replace erases a drive and puts it in the place of the pool drive old.
+func (s Storage) Replace(ctx context.Context, old, device, keySuffix string) error {
+	return s.Client.Call(ctx, "storage.replace", ReplaceArgs{PrepareArgs: PrepareArgs{Device: device, KeySuffix: keySuffix}, Old: old}, nil)
+}
+
+// Continue moves a drive replacement along.
+func (s Storage) Continue(ctx context.Context) (bool, error) {
+	var out struct {
+		Done bool `json:"done"`
+	}
+	err := s.Client.Call(ctx, "storage.continue", NoArgs{}, &out)
+	return out.Done, err
+}
+
 // Stop takes the volume down (a drive went missing).
 func (s Storage) Stop(ctx context.Context) error {
 	return s.Client.Call(ctx, "storage.stop", NoArgs{}, nil)
@@ -88,4 +104,37 @@ func (s Storage) AllowDegraded(ctx context.Context) error {
 // Prepare erases a drive and makes it the pool, given the unit key's last characters.
 func (s Storage) Prepare(ctx context.Context, device, keySuffix string) error {
 	return s.Client.Call(ctx, "storage.prepare", PrepareArgs{Device: device, KeySuffix: keySuffix}, nil)
+}
+
+// System is the helper's view of updates and restarts, for the manager (task 0014).
+type System struct {
+	Client *Client
+}
+
+// RebootRequired reports whether an update needs a restart, and which packages.
+func (s System) RebootRequired(ctx context.Context) (bool, []string, error) {
+	var r RebootRequired
+	err := s.Client.Call(ctx, "system.reboot-required", NoArgs{}, &r)
+	return r.Required, r.Packages, err
+}
+
+// Updates reports how automatic updates are going.
+func (s System) Updates(ctx context.Context) (lastCheck, lastUpgrade, lastRun time.Time, errs []string, err error) {
+	var u Updates
+	err = s.Client.Call(ctx, "system.updates", NoArgs{}, &u)
+	return u.LastCheck, u.LastUpgrade, u.LastRun, u.Errors, err
+}
+
+// ImportSyncthing makes an existing Syncthing's identity, devices and folders this unit's.
+func (s System) ImportSyncthing(ctx context.Context, cert, key, config string) (*syncthing.ImportResult, error) {
+	var res syncthing.ImportResult
+	if err := s.Client.Call(ctx, "syncthing.import", ImportArgs{Cert: cert, Key: key, Config: config}, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Reboot restarts the unit, saying why.
+func (s System) Reboot(ctx context.Context, reason string) error {
+	return s.Client.Call(ctx, "system.reboot", RebootArgs{Reason: reason}, nil)
 }

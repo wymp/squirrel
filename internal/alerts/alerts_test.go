@@ -11,8 +11,10 @@ import (
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
+	"github.com/wymp/squirrel/internal/updates"
 )
 
 func TestCurrent(t *testing.T) {
@@ -64,6 +66,10 @@ func TestCurrent(t *testing.T) {
 		Results: func() (map[string]reconcile.Result, int) {
 			return map[string]reconcile.Result{"caddy": {Err: "validate: bad"}, "alerts": {Err: "ignored"}, "syncthing": {}}, 1
 		},
+		Updates: func() *updates.Status {
+			return &updates.Status{LastCheck: now.Add(-9 * 24 * time.Hour), LastRun: now.Add(-time.Hour), Errors: []string{"Installing the upgrades failed!"},
+				RolledBack: &rollback.Event{From: "0.4.0", To: "0.3.0", At: now.Add(-time.Hour), Reason: "failing: caddy"}}
+		},
 		Storage: func(context.Context) (*storage.Status, error) {
 			return &storage.Status{Prepared: true, Problem: "a drive is missing: Expansion HDD (NAAB1)"}, nil
 		},
@@ -79,7 +85,7 @@ func TestCurrent(t *testing.T) {
 	want := []string{
 		"backup:docs:gma", "backup:never:gma", "backup:new:gma", "backup:pics:gma",
 		"maintenance:laptop-aaaaaa", "overdue:docs:gma", "overdue:never:gma",
-		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa", "storage",
+		"reconciler:caddy", "shrunk:laptop-aaaaaa:/home/sam", "source-error:this-unit", "stale:laptop-aaaaaa", "storage", "updates:failed", "updates:rolledback", "updates:stale",
 	}
 	if strings.Join(keys, " ") != strings.Join(want, " ") {
 		t.Errorf("keys:\n got %v\nwant %v", keys, want)
@@ -90,14 +96,46 @@ func TestCurrent(t *testing.T) {
 		"overdue:never:gma":   "no complete backup yet",
 		"stale:laptop-aaaaaa": "Laptop's last backup here was 4 days ago",
 		"storage":             "Data drive offline: A drive is missing: Expansion HDD (NAAB1). Syncthing",
+		"updates:stale":       "was 9 days ago",
+		"updates:failed":      "Updates failed to install: Installing the upgrades failed!",
+		"updates:rolledback":  "Squirrel 0.4.0 didn't work on this unit (failing: caddy), so 0.3.0 was put back.",
 	} {
 		if !strings.Contains(byKey[key], want) {
 			t.Errorf("%s: %q", key, byKey[key])
 		}
 	}
 	doc.Capabilities.SyncHub, doc.Capabilities.BackupTarget = false, false
-	s.Results, s.Storage = nil, nil
+	s.Results, s.Storage, s.Updates = nil, nil, nil
 	if got := s.Current(context.Background()); len(got) != 0 {
 		t.Errorf("neither capability: %+v", got)
+	}
+}
+
+func TestRecoveryKitAlert(t *testing.T) {
+	doc := config.Default("squirrel-0a1b2c3d")
+	doc.Capabilities.SyncHub = true
+	s := Sources{Config: func() *config.Document { return doc }}
+	has := func() bool {
+		for _, a := range s.Current(context.Background()) {
+			if a.Key == "recovery-kit" {
+				return true
+			}
+		}
+		return false
+	}
+	if has() {
+		t.Error("a hub without targets needs no kit")
+	}
+	doc.Backups.Destinations = []config.Destination{{ID: "gma"}}
+	if !has() {
+		t.Error("no alert for a kit never kept")
+	}
+	doc.RecoveryKit = config.RecoveryKit{Saved: time.Now(), Destinations: []string{"gma"}}
+	if has() {
+		t.Error("alert for a kept kit")
+	}
+	doc.Backups.Destinations = append(doc.Backups.Destinations, config.Destination{ID: "bro"})
+	if !has() {
+		t.Error("no alert once a target was added after keeping it")
 	}
 }

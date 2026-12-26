@@ -63,6 +63,10 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-helper.socket
   - src: packaging/systemd/squirrel-helper.service
     dst: /usr/lib/systemd/system/squirrel-helper.service
+  - src: packaging/systemd/squirrel-rollback.service
+    dst: /usr/lib/systemd/system/squirrel-rollback.service
+  - src: packaging/systemd/squirrel-rollback.timer
+    dst: /usr/lib/systemd/system/squirrel-rollback.timer
   - src: packaging/systemd/squirrel.sysusers
     dst: /usr/lib/sysusers.d/squirrel.conf
   - src: packaging/systemd/squirrel.tmpfiles

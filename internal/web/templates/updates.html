@@ -1,0 +1,31 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+<section class="card narrow">
+  <h1>Updates</h1>
+  <p class="hint">The system, Syncthing, restic, Caddy and squirrel update themselves every day, security updates
+  included.</p>
+  {{with .UpdateStatus}}
+  {{if .RebootRequired}}<p class="state bad">An update needs a restart{{if .Packages}} ({{range $i, $p := .Packages}}{{if $i}}, {{end}}{{$p}}{{end}}){{end}}.
+  {{if $.Doc.Updates.AutoRestart}}The unit restarts at {{$.NextRestart.Format "Jan 2 15:04"}}, or as soon as a backup, maintenance or a mirror copy finishes.{{else}}Automatic restarts are off.{{end}}</p>{{end}}
+  {{with .RolledBack}}<p class="state bad">Squirrel {{.From}} didn't work on this unit ({{.Reason}}), so {{.To}} was put
+  back, {{local .At}}. It won't be installed again; a later release installs as usual.</p>{{end}}
+  {{if .Errors}}<p class="state bad">The last run, {{local .LastRun}}, failed: {{range .Errors}}{{.}} {{end}}</p>{{end}}
+  <dl>
+    <dt>Last check</dt><dd>{{if .LastCheck.IsZero}}not yet{{else}}{{local .LastCheck}}{{end}}</dd>
+    <dt>Last install run</dt><dd>{{if .LastUpgrade.IsZero}}not yet{{else}}{{local .LastUpgrade}}{{end}}</dd>
+  </dl>
+  {{end}}
+  <form method="post" action="/settings/updates">
+    <input type="hidden" name="revision" value="{{.Doc.Revision}}">
+    <label><input type="checkbox" name="auto" value="yes" class="inline"{{if .Doc.Updates.AutoRestart}} checked{{end}}> Restart automatically when an update needs it</label>
+    <label for="window">At</label>
+    <input id="window" name="window" type="time" value="{{.Doc.Updates.RestartWindow}}" required>
+    <p class="hint">Within an hour of this time, and never during a backup, maintenance or a mirror copy. Restarting takes a minute
+    or two; devices sync again on their own.</p>
+    <button type="submit">Save</button>
+  </form>
+  <form method="post" action="/settings/updates/restart">
+    <button type="submit" class="secondary-plain">Restart now</button>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Squirrel: put the previous release back if a new one doesn't work (task 0014)
+Documentation=https://github.com/wymp/squirrel
+After=squirrel-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/squirrel-helper rollback-check

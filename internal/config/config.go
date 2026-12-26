@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,27 @@ type Document struct {
 	Backups      Backups      `json:"backups"`
 	Updates      Updates      `json:"updates"`
 	Notify       Notify       `json:"notify,omitzero"`
+	RecoveryKit  RecoveryKit  `json:"recovery_kit,omitzero"`
+}
+
+// RecoveryKit records the owner saying they've kept the recovery kit (task 0047), and which destinations it had: a
+// destination added since makes it out of date.
+type RecoveryKit struct {
+	Saved        time.Time `json:"saved,omitzero"`
+	Destinations []string  `json:"destinations,omitempty"`
+}
+
+// Current reports whether the saved kit covers every destination there is now.
+func (k RecoveryKit) Current(d *Document) bool {
+	if k.Saved.IsZero() {
+		return false
+	}
+	for _, dest := range d.Backups.Destinations {
+		if !slices.Contains(k.Destinations, dest.ID) {
+			return false
+		}
+	}
+	return true
 }
 
 // Notify is where problems are sent (S14, task 0045); empty fields are channels not in use. Secrets:

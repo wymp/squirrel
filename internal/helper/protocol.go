@@ -18,8 +18,8 @@ import (
 // DefaultSocket is where squirrel-helper.socket listens.
 const DefaultSocket = "/run/squirrel/helper.sock"
 
-// maxRequest bounds a request's size; no operation needs more.
-const maxRequest = 64 << 10
+// maxRequest bounds a request's size; the largest is an imported Syncthing configuration (syncthing.import).
+const maxRequest = 256 << 10
 
 // Request is one call to the helper.
 type Request struct {

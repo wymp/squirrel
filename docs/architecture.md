@@ -194,8 +194,13 @@ failed. With no screen, this is the only way the owner can find out.
   mirror; the new drive must hold the whole volume). Both happen online. Each drive keeps one extent free, for the
   RAID metadata a mirror needs. A mirror with a drive missing comes up only when the owner says so, and only until
   the drive is back.
-- **Upgrading or replacing a drive:** add the new drive, move the old drive's data onto it online (`pvmove`), then
-  remove the old drive. Folders, sources and devices never notice.
+- **Upgrading or replacing a drive** (task 0058), online; folders, sources and devices never notice. In a linear pool
+  the old drive's data moves onto the new one (`pvmove`, run by systemd so it outlasts the request and resumes after a
+  restart), then the old drive leaves and a bigger new drive's extra space goes to the volume. In a mirror the new
+  drive becomes a third copy and the old one leaves once it's in step, so the data never rests on one copy; a mirror
+  half that's already gone is rebuilt on the new drive (`lvconvert --repair`). A drive gone from a linear pool can't
+  be replaced: its data is lost, and backups bring it back. The storage reconciler finishes a replacement, and no
+  restart for updates happens during one.
 - **Adopting an existing drive** with data on it (migration, §12): used as it is, unencrypted and outside the pool,
   with a standing warning. Folders on it that squirrel doesn't manage are left alone and shown as "other data". To
   bring its data into the pool, the owner adds a new drive, squirrel copies the data onto it (preserving hard links,
@@ -353,8 +358,12 @@ Everything updates automatically, security updates first (S23):
   yearly; a `squirrel-archive-keyring` package carries key changes to units through ordinary updates, so keys can't
   silently expire.
 - **Restarts:** when an update needs one, in a nightly maintenance window (default 04:00 local), never during a
-  backup, restore or drive move. Owners can move the window or turn automatic restarts off.
-- **Alerts** when a unit hasn't checked for updates in 7 days, or updates fail to install.
+  backup, maintenance or mirror copy, and not again within an hour of the last one. Owners can move the window, turn
+  automatic restarts off (the dashboard then shows "restart needed"), or restart at once (Settings → Updates).
+- **Rollback:** every 5 minutes a timer checks that the installed squirrel release works (the manager answers, and no
+  reconciler newly fails). One that still doesn't after 15 minutes is pinned, so it isn't installed again, and the
+  last good release reinstalled; a later release installs as usual.
+- **Alerts** when a unit hasn't checked for updates in 7 days, updates fail to install, or a release was rolled back.
 - **The owner's own software** from Debian or Raspberry Pi updates the same way (S22).
 - **Image upgrades without data migration:** the data drive and the configuration document are independent of the SD
   card, so a new image plus a restored configuration brings a unit back.
@@ -368,8 +377,10 @@ For people who already run a Syncthing hub and an off-site copy:
 
 - **Adopt the existing drive** without formatting it (unencrypted, outside the pool, §6), or wipe it into the pool
   and copy the data back from another copy.
-- **Import the existing Syncthing identity** (certificate, key, config), so every paired device keeps working with no
-  re-pairing.
+- **Import the existing Syncthing identity** (certificate, key, config; Settings → Syncthing, task 0049), so every
+  paired device keeps working with no re-pairing. The identity replaces the unit's own in its bundle; devices and
+  folders replace squirrel's defaults, each folder under the sync directory by its old directory's name, where the
+  owner copies its files first.
 - **Define backup sets** over the existing folders.
 - **Seed targets** from existing copies (§9).
 
@@ -382,7 +393,8 @@ For people who already run a Syncthing hub and an off-site copy:
   problem is sent once, daily while it lasts, and "resolved" when it clears.
 - **Metrics (S19).** A Prometheus `/metrics` endpoint, behind a token: system (disk, CPU, memory, temperature), drive
   health, Syncthing status, and backup metrics (last success per set and target, repository sizes, check results). For
-  owners who run their own monitoring.
+  owners who run their own monitoring. As built (task 0064): off until the owner makes a token; read from the same
+  sources as the notifications; every metric in [metrics.md](metrics.md).
 - The dashboard shows a **time-to-full estimate** from the drive's growth rate.
 
 ## Hardware

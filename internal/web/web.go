@@ -29,8 +29,10 @@ import (
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/storage"
+	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
+	"github.com/wymp/squirrel/internal/updates"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -86,7 +88,17 @@ type Server struct {
 	RelayStatus func() (hub string, up bool)
 	// Storage is the data pool, through the helper; nil where drives aren't managed.
 	Storage Storage
+	// UpdateStatus is the updates reconciler's latest check; Reboot restarts the unit.
+	UpdateStatus func() *updates.Status
+	Reboot       func(ctx context.Context, reason string) error
+	// Metrics writes the unit's metrics for /metrics (S19); nil turns it off.
+	Metrics MetricsWriter
+	// SyncthingImport makes an existing Syncthing's identity, devices and folders this unit's (task 0049).
+	SyncthingImport func(ctx context.Context, cert, key, config string) (*syncthing.ImportResult, error)
 }
+
+// timeNow is the clock, for tests.
+var timeNow = time.Now
 
 // Handler returns the dashboard's routes.
 func (s *Server) Handler() (http.Handler, error) {
@@ -103,6 +115,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("GET /auth/check", s.authCheck)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /login/reset", s.resetPassword)
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /{$}", s.requireLogin(http.HandlerFunc(s.overview)))
 	mux.Handle("GET /syncthing", s.requireLogin(http.HandlerFunc(s.syncthingPage)))
@@ -139,11 +152,21 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("GET /settings/storage", s.requireLogin(http.HandlerFunc(s.storagePage)))
 	mux.Handle("POST /settings/storage/prepare", s.requireLogin(http.HandlerFunc(s.prepareDrive)))
 	mux.Handle("POST /settings/storage/add", s.requireLogin(http.HandlerFunc(s.addDrive)))
+	mux.Handle("GET /settings/syncthing", s.requireLogin(http.HandlerFunc(s.syncthingImportPage)))
+	mux.Handle("POST /settings/syncthing", s.requireLogin(http.HandlerFunc(s.importSyncthing)))
+	mux.Handle("POST /settings/storage/replace", s.requireLogin(http.HandlerFunc(s.replaceDrive)))
 	mux.Handle("POST /settings/storage/degraded", s.requireLogin(http.HandlerFunc(s.allowDegraded)))
+	mux.Handle("GET /settings/updates", s.requireLogin(http.HandlerFunc(s.updatesPage)))
+	mux.Handle("POST /settings/updates", s.requireLogin(http.HandlerFunc(s.saveUpdates)))
+	mux.Handle("POST /settings/updates/restart", s.requireLogin(http.HandlerFunc(s.restartNow)))
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/notifications", s.requireLogin(http.HandlerFunc(s.notificationsPage)))
 	mux.Handle("POST /settings/notifications", s.requireLogin(http.HandlerFunc(s.saveNotifications)))
+	mux.HandleFunc("GET /metrics", s.metrics)
+	mux.Handle("GET /settings/recovery", s.requireLogin(http.HandlerFunc(s.recoveryPage)))
+	mux.Handle("POST /settings/recovery/saved", s.requireLogin(http.HandlerFunc(s.recoverySaved)))
+	mux.Handle("POST /settings/metrics", s.requireLogin(http.HandlerFunc(s.metricsToken)))
 	mux.Handle("POST /settings/notifications/test", s.requireLogin(http.HandlerFunc(s.testNotifications)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
 	mux.Handle("POST /settings/password", s.requireLogin(http.HandlerFunc(s.changePassword)))
@@ -152,7 +175,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":  func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy": describePolicy,
@@ -366,6 +389,16 @@ type pageData struct {
 	JobErr       string
 	History      []historyRow
 	BackupsState *reconcile.Result
+	// Updates.
+	UpdateStatus *updates.Status
+	NextRestart  time.Time
+	Imported     *syncthing.ImportResult
+	MetricsToken string
+	Reset        bool // the login page offers the setup code instead of the password
+	Kit          []KitRepo
+	KitCurrent   bool
+	Now          time.Time
+	MetricsURL   string
 	// Storage.
 	Pool       *storage.Status
 	Drives     []storage.Drive

@@ -21,6 +21,7 @@ import (
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/version"
@@ -42,12 +43,25 @@ Usage:
   squirrel-helper storage-up
         Bring the data pool online (squirrel-storage.service): unlock its drives with the key on the SD card, activate
         the volume group only if every drive is there, check the volume's marker, and mount it at /srv/squirrel/data.
+  squirrel-helper rollback-check [--grace 15m] [--settle 5m]
+        Check that the installed squirrel release works (squirrel-rollback.timer): the manager answers and no
+        reconciler newly fails. One that still doesn't after the grace period is replaced by the last good release,
+        and pinned so it isn't installed again.
   squirrel-helper call OP [ARGS-JSON]
         Send one request to the running helper and print the result (for maintainers and tests).
   squirrel-helper version
 `
 
 const identityDir = "/var/lib/squirrel/identity"
+
+// syncthingOptions are Syncthing's places on a unit.
+var syncthingOptions = syncthing.PrepareOptions{
+	Home:        syncthing.Home,
+	IdentityDir: identityDir,
+	DataRoot:    syncthing.DataRoot,
+	User:        syncthing.User,
+	Binary:      syncthing.Binary,
+}
 
 // pool is the unit's storage. SQUIRREL_STORAGE_ALLOW_LOOP=1 (a drop-in, in tests) offers loop devices as drives.
 func pool() *storage.Pool {
@@ -114,13 +128,7 @@ func run(args []string) error {
 	case "serve":
 		return serve(args[1:])
 	case "syncthing-prepare":
-		changed, err := syncthing.Prepare(syncthing.PrepareOptions{
-			Home:        syncthing.Home,
-			IdentityDir: identityDir,
-			DataRoot:    syncthing.DataRoot,
-			User:        syncthing.User,
-			Binary:      syncthing.Binary,
-		})
+		changed, err := syncthing.Prepare(syncthingOptions)
 		if err == nil && changed {
 			fmt.Println("syncthing: prepared")
 		}
@@ -133,6 +141,21 @@ func run(args []string) error {
 		}
 		fmt.Println("storage: the data volume is mounted at", storage.DataRoot)
 		return nil
+	case "rollback-check":
+		// Run by squirrel-rollback.timer (task 0014): roll a new squirrel release back if it doesn't work.
+		fs := flag.NewFlagSet("rollback-check", flag.ContinueOnError)
+		grace := fs.Duration("grace", rollback.Grace, "how long a new version has to become healthy")
+		settle := fs.Duration("settle", rollback.Settle, "how long a new version must run before it counts as good")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		c := rollback.New(rollback.NewUnit(helper.ExecRunner{}))
+		c.Grace, c.Settle = *grace, *settle
+		msg, err := c.Check(context.Background())
+		if msg != "" {
+			fmt.Println("rollback:", msg)
+		}
+		return err
 	case "call":
 		if len(args) < 2 || len(args) > 3 {
 			return errors.New("usage: squirrel-helper call OP [ARGS-JSON]")
@@ -188,7 +211,9 @@ func serve(args []string) error {
 			return err
 		}
 	}
-	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run", IdentityDir: identityDir, Storage: pool()}
+	env := &helper.Env{Run: helper.ExecRunner{}, BootDir: *boot, RunDir: "/run", IdentityDir: identityDir, Storage: pool(),
+		AptDir: "/var/lib/apt/periodic", UpgradesLog: "/var/log/unattended-upgrades/unattended-upgrades.log",
+		Syncthing: syncthingOptions, PublicFile: "/var/lib/squirrel/unit.json"}
 	srv, err := helper.NewServer(helper.Ops(env), allowed, audit)
 	if err != nil {
 		return err

@@ -27,8 +27,13 @@ type testResult struct {
 
 func (s *Server) notificationsPage(w http.ResponseWriter, r *http.Request) {
 	notice := ""
-	if r.URL.Query().Get("saved") != "" {
+	switch {
+	case r.URL.Query().Get("saved") != "":
 		notice = "Saved."
+	case r.URL.Query().Get("metrics") == "on":
+		notice = "Metrics are on, with a new token; an old one no longer works."
+	case r.URL.Query().Get("metrics") == "off":
+		notice = "Metrics are off."
 	}
 	s.renderNotifications(w, r, http.StatusOK, "", notice, nil, nil)
 }
@@ -41,6 +46,8 @@ func (s *Server) renderNotifications(w http.ResponseWriter, r *http.Request, sta
 	}
 	_, d.HasNtfyToken = s.secretSet(config.NtfyTokenSecret)
 	_, d.HasEmailPassword = s.secretSet(config.EmailPasswordSecret)
+	d.MetricsToken, _ = s.secretSet(MetricsTokenSecret)
+	d.MetricsURL = "https://" + r.Host + "/metrics"
 	if s.Alerts != nil {
 		d.Problems = s.Alerts.Problems()
 	}

@@ -12,6 +12,7 @@ type Control interface {
 	Status(ctx context.Context) (*Status, error)
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
+	Continue(ctx context.Context) (done bool, err error)
 }
 
 // Reconciler watches the pool each pass (task 0022). A drive gone from a linear pool takes the volume down at once,
@@ -55,6 +56,16 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 		return reconcile.Outcome{Message: fmt.Sprintf("the mirror is running without %s", missing[0])}, nil
 	case !st.Mounted:
 		return reconcile.Outcome{Message: fmt.Sprintf("the volume is down: %s is missing", missing[0])}, nil
+	}
+	if st.Replacing != nil {
+		done, err := r.Pool.Continue(ctx)
+		switch {
+		case err != nil:
+			return reconcile.Outcome{}, fmt.Errorf("replacing a drive: %w", err)
+		case done:
+			return reconcile.Outcome{Changed: true, Message: "the old drive has left the pool"}, nil
+		}
+		return reconcile.Outcome{Message: "replacing a drive: copying the data onto the new one"}, nil
 	}
 	n := len(st.Drives)
 	return reconcile.Outcome{Message: fmt.Sprintf("the volume is up on %d drive%s", n, plural(n))}, nil

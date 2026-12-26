@@ -1,6 +1,6 @@
 # 0047 - Passwords, secrets and the recovery kit
 
-**Status:** Not started  
+**Status:** In progress (the recovery kit, its reminder and the password reset built; rotating secrets and the unit key left)  
 **Phase:** Phase 008 - Operations  
 **Depends on:** [0031 - restic on the hub](<../../../Phase 006/tasks/0031/task.md>), [0018 - Recovery and factory reset](<../../../Phase 003/tasks/0018/task.md>)
 
@@ -13,3 +13,21 @@
 
 ## Done when
 A full restore of a repository is possible using only the recovery kit and a computer with restic.
+
+## Progress (2026-12-26)
+- **Settings → Recovery kit**, a page made to print (the dashboard's chrome and buttons are hidden in print; no
+  script, which the dashboard's CSP forbids anyway): the unit ID and date; what the unit card is for (the unit key
+  opens the drive, per [docs/recovery.md](../../../../docs/recovery.md); the setup code resets the admin password);
+  and for each target the hub backs up to, the repository, its account and password, the repository password, and
+  the restic commands (`RESTIC_REPOSITORY` with the credentials escaped, `restic snapshots`, `restic restore`). A
+  relayed target's repository is given at its own `.local` address, since the hub's tunnel isn't there when the hub
+  is gone. A target's own page notes that its sources hold their passwords. The unit key itself isn't on it: the
+  manager never sees it (S25), and the card has it.
+- **"I've kept it"** records the date and the destinations the kit had (`recovery_kit` in the configuration). Until
+  then, and again once a target is added, the owner is reminded: a "Keep your recovery kit" problem in the
+  dashboard and notifications.
+- **Admin recovery:** the setup code resets the admin password (task 0018).
+- **Verified:** web tests (the page's contents, credential escaping, a relayed target, keeping it), and alert tests
+  (no targets, never kept, kept, a target added after).
+- **Left:** changing internal secrets (rotation), rotating the unit key (a new card, re-keyed drives), and the "done
+  when" (a full restore with only the kit and restic).

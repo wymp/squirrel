@@ -26,6 +26,8 @@ provisioning tool (`squirrel-provision`). Nothing is ready to install yet.
 | [docs/vision.md](docs/vision.md) | What squirrel is for, who it's for, and the setup and everyday flows it must support |
 | [docs/architecture.md](docs/architecture.md) | The proposed design: software on each unit, networking, storage, backups, security, updates |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and why, plus the questions still open |
+| [docs/recovery.md](docs/recovery.md) | Opening a unit's data drive on any Linux computer, with the unit key |
+| [docs/metrics.md](docs/metrics.md) | The `/metrics` endpoint for your own monitoring, and every metric |
 | [plan/](plan/README.md) | The implementation plan: phases and tasks, with a [checklist](plan/task-summary.md) |
 | [docs/history/original-notes.md](docs/history/original-notes.md) | The original 2023–24 notes this grew from |
 

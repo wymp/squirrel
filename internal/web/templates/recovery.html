@@ -1,0 +1,51 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+<section class="card kit">
+  <h1>Recovery kit for {{.Doc.Unit.ID}}</h1>
+  <p>Printed {{.Now.Format "2 January 2006"}}. <strong>Keep it with the unit card, somewhere other than the unit.</strong>
+  Together they get your data back if this unit is lost, broken or stolen.</p>
+  {{if not .KitCurrent}}<p class="state bad noprint">You haven't kept {{if .Doc.RecoveryKit.Saved.IsZero}}a copy of this kit{{else}}this
+  kit since a backup target was added{{end}} yet.</p>{{end}}
+
+  <h2>The unit card</h2>
+  <ul>
+    <li>Its <strong>unit key</strong> opens this unit's data drive on any Linux computer:
+    <a href="https://github.com/wymp/squirrel/blob/main/docs/recovery.md">docs/recovery.md</a> in squirrel's repository.</li>
+    <li>Its <strong>setup code</strong> sets a new admin password if you forget it: "Forgot the password?" on the
+    login page.</li>
+  </ul>
+
+  {{if .Kit}}
+  <h2>Your backups</h2>
+  <p>Any computer with <a href="https://restic.net/">restic</a> restores them, without this unit. For each target:</p>
+  {{range .Kit}}
+  <h3>{{.Name}}</h3>
+  <dl class="kit">
+    <dt>Repository</dt><dd><code>{{.URL}}</code>{{if .Local}} (on the target's own network: it's reached through this unit otherwise){{end}}</dd>
+    <dt>User</dt><dd><code>{{.User}}</code></dd>
+    <dt>Password</dt><dd><code>{{.RESTPassword}}</code></dd>
+    <dt>Repository password</dt><dd><code>{{.RepoPassword}}</code></dd>
+  </dl>
+  <pre><code>export RESTIC_REPOSITORY='{{.Env}}'
+export RESTIC_PASSWORD='{{.RepoPassword}}'
+restic snapshots                      # each set's snapshots are tagged squirrel-set:&lt;its ID&gt;
+restic restore SNAPSHOT --target ./restored</code></pre>
+  {{end}}
+  <p class="hint">A target's address ending in <code>.local</code> has the unit's own certificate: add
+  <code>--insecure-tls</code> to restic's commands if your computer doesn't trust it.</p>
+  {{else if .Doc.Capabilities.SyncHub}}
+  <p>This unit doesn't back up to a target yet; when it does, the kit lists how to restore from each.</p>
+  {{end}}
+  {{if .Doc.Capabilities.BackupTarget}}
+  <p>The backups other computers keep on this unit belong to them: their repositories' passwords are with them.</p>
+  {{end}}
+
+  <div class="noprint">
+    <p class="hint">Print this page with your browser's Print command, or save it as a PDF somewhere safe that isn't
+    this unit. Keep it private: it opens your backups.</p>
+    <form method="post" action="/settings/recovery/saved">
+      <button type="submit">I've kept it</button>
+    </form>
+  </div>
+</section>
+{{end}}

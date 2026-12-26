@@ -1,6 +1,16 @@
 {{define "content"}}
 <section class="card narrow">
   <h1>Log in</h1>
+  {{if .Reset}}
+  <form method="post" action="/login/reset">
+    <label for="secret">Setup code</label>
+    <p class="hint">Forgot the admin password? The setup code on your unit card lets you choose a new one. Everyone
+    logged in is logged out.</p>
+    <input id="secret" name="secret" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
+    <button type="submit">Choose a new password</button>
+  </form>
+  <p><a href="/login">Back to logging in</a></p>
+  {{else}}
   <form method="post" action="/login">
     {{if .FirstRun}}
     <label for="secret">Setup code</label>
@@ -12,5 +22,7 @@
     {{end}}
     <button type="submit">Log in</button>
   </form>
+  {{if not .FirstRun}}<p><a href="/login?reset=1">Forgot the password?</a></p>{{end}}
+  {{end}}
 </section>
 {{end}}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Squirrel: check that the installed release works, every 5 minutes (task 0014)
+Documentation=https://github.com/wymp/squirrel
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

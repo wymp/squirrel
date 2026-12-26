@@ -39,6 +39,25 @@
   <form method="post" action="/settings/notifications/test"><button type="submit" class="secondary-plain">Send a test</button></form>
 </section>
 <section class="card narrow">
+  <h2 id="metrics">Metrics for your own monitoring</h2>
+  {{if .MetricsToken}}
+  <p>Prometheus, VictoriaMetrics' vmagent and the like can scrape <code>{{.MetricsURL}}</code> with this bearer
+  token:</p>
+  <p><code class="token">{{.MetricsToken}}</code></p>
+  <p class="hint">Every metric is described in squirrel's <a href="https://github.com/wymp/squirrel/blob/main/docs/metrics.md" rel="noreferrer">docs/metrics.md</a>.</p>
+  <form method="post" action="/settings/metrics" class="inline-buttons">
+    <button type="submit" name="action" value="new" class="secondary-plain">New token</button>
+    <button type="submit" name="action" value="off" class="secondary-plain">Turn off</button>
+  </form>
+  {{else}}
+  <p>Off. Turned on, this unit serves its state (drives, backups, updates, the system) at <code>/metrics</code> for a
+  monitoring system that has the token.</p>
+  <form method="post" action="/settings/metrics">
+    <button type="submit" name="action" value="new" class="secondary-plain">Turn on</button>
+  </form>
+  {{end}}
+</section>
+<section class="card narrow">
   <h2>Problems now</h2>
   {{if .Problems}}
   <ul>{{range .Problems}}<li><strong>{{.Alert.Title}}</strong>: {{.Alert.Message}}

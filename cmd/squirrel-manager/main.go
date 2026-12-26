@@ -24,16 +24,19 @@ import (
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/metrics"
 	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
+	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/tunnel"
+	"github.com/wymp/squirrel/internal/updates"
 	"github.com/wymp/squirrel/internal/version"
 	"github.com/wymp/squirrel/internal/web"
 )
@@ -121,6 +124,28 @@ func main() {
 	tunnels := tunnel.NewServer(hostKey, log)
 	relays := &relay.Reconciler{Config: store.Get, Secrets: secrets, Server: tunnels, LocalAddr: target.Listen, Log: log}
 	storageRec := &storage.Reconciler{Pool: drives}
+	system := helper.System{Client: helperClient}
+	updatesRec := &updates.Reconciler{
+		Config: store.Get,
+		System: system,
+		// A restart mustn't cut these short.
+		Busy: func(ctx context.Context) string {
+			for unit, what := range map[string]string{"squirrel-backup.service": "a backup", "squirrel-maintenance.service": "maintenance"} {
+				if active, _, err := services.State(ctx, unit); err != nil || active {
+					return what
+				}
+			}
+			// A drive being replaced, or a mirror still copying onto a new drive.
+			if st, err := drives.Status(ctx); err == nil && st.Replacing != nil {
+				return "a drive replacement"
+			} else if err == nil && st.Mode == storage.ModeMirror && st.Mounted && !st.Degraded && st.Synced < 100 {
+				return "the mirror's copy"
+			}
+			return ""
+		},
+		Uptime:     updates.ProcUptime,
+		RolledBack: rollback.Latest,
+	}
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
 		Config:       store.Get,
@@ -130,7 +155,19 @@ func main() {
 		Maintenance:  maintenance.State,
 		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
 		Storage:      drives.Status,
+		Updates:      updatesRec.Status,
 	}}
+	unitMetrics := metrics.Sources{
+		Version:      version.Version,
+		Config:       store.Get,
+		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
+		Storage:      drives.Status,
+		Updates:      updatesRec.Status,
+		History:      alertsRec.Sources.History,
+		TargetStatus: targetRec.Status,
+		Maintenance:  maintenance.State,
+		Alerts:       alertsRec.Sources.Current,
+	}
 	runner = reconcile.NewRunner(*interval,
 		// First: whether the volume the others use is up.
 		storageRec,
@@ -154,6 +191,7 @@ func main() {
 			File:     *caddyfile,
 			Validate: caddy.ExecValidator(*caddyBinary),
 		},
+		updatesRec,
 		// Last: it reports on the others.
 		alertsRec,
 	)
@@ -192,16 +230,20 @@ func main() {
 			err := helperClient.Call(ctx, "identity.check-setup-code", helper.SetupCodeArgs{Code: code}, &res)
 			return res.OK, err
 		},
-		Results:      runner.Results,
-		TargetStatus: targetRec.Status,
-		Backups:      backups,
-		Maintenance:  maintenance,
-		Pairing:      &pairing.Hub{},
-		Alerts:       tracker,
-		Tunnel:       tunnels,
-		Storage:      drives,
-		LocalURL:     "http://" + *listen,
-		RelayStatus:  relays.TargetConnected,
+		Results:         runner.Results,
+		TargetStatus:    targetRec.Status,
+		Backups:         backups,
+		Maintenance:     maintenance,
+		Pairing:         &pairing.Hub{},
+		Alerts:          tracker,
+		Tunnel:          tunnels,
+		Storage:         drives,
+		UpdateStatus:    updatesRec.Status,
+		Reboot:          system.Reboot,
+		SyncthingImport: system.ImportSyncthing,
+		Metrics:         unitMetrics.Write,
+		LocalURL:        "http://" + *listen,
+		RelayStatus:     relays.TargetConnected,
 		History: func(n int) ([]backup.Result, error) {
 			return backup.ReadHistory(*backupHistory, n)
 		},

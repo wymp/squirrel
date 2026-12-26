@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/storage"
+	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/unitkey"
 	"github.com/wymp/squirrel/internal/version"
 )
@@ -53,7 +55,11 @@ type Env struct {
 	BootDir     string // the boot partition, /boot/firmware
 	RunDir      string // /run, for reboot-required
 	IdentityDir string // the unit's root-only identity, /var/lib/squirrel/identity
+	AptDir      string // apt's periodic stamps, /var/lib/apt/periodic
+	UpgradesLog string // unattended-upgrades' log (root and adm only), /var/log/unattended-upgrades/unattended-upgrades.log
 	Storage     *storage.Pool
+	Syncthing   syncthing.PrepareOptions // Syncthing's places, for importing an existing Syncthing
+	PublicFile  string                   // the unit's public facts, /var/lib/squirrel/unit.json
 }
 
 // Systemctl is systemctl's path on Debian.
@@ -99,6 +105,11 @@ func Ops(env *Env) []Op {
 		}),
 		Define("system.reboot-required", false, func(context.Context, *NoArgs) (any, error) {
 			return rebootRequired(env.RunDir)
+		}),
+		// How automatic updates are going (task 0014): the last package-list update and unattended-upgrades run that
+		// succeeded, and the last run's errors, from a log only root and adm can read.
+		Define("system.updates", false, func(context.Context, *NoArgs) (any, error) {
+			return updatesStatus(env.AptDir, env.UpgradesLog), nil
 		}),
 		Define("system.reboot", true, func(ctx context.Context, a *RebootArgs) (any, error) {
 			_, err := env.Run.Run(ctx, Systemctl, "reboot", "--message=squirrel: "+a.Reason)
@@ -146,6 +157,30 @@ func Ops(env *Env) []Op {
 				return nil, err
 			}
 			return env.Storage.Add(ctx, a.Device, a.Mode, k.DriveKey())
+		}),
+		// Replacing a pool drive, and moving a replacement along once the data is off the old one (0058).
+		Define("storage.replace", true, func(ctx context.Context, a *ReplaceArgs) (any, error) {
+			_, k, err := checkKeySuffix(env, a.KeySuffix)
+			if err != nil {
+				return nil, err
+			}
+			return env.Storage.Replace(ctx, a.Old, a.Device, k.DriveKey())
+		}),
+		Define("storage.continue", true, func(ctx context.Context, _ *NoArgs) (any, error) {
+			done, err := env.Storage.Continue(ctx)
+			return map[string]bool{"done": done}, err
+		}),
+		// Making an existing Syncthing's identity, devices and folders this unit's (0049). Syncthing stops meanwhile.
+		Define("syncthing.import", true, func(ctx context.Context, a *ImportArgs) (any, error) {
+			const unit = "squirrel-syncthing.service"
+			out, _ := env.Run.Run(ctx, Systemctl, "is-active", "--", unit)
+			if strings.TrimSpace(string(out)) == "active" {
+				if _, err := env.Run.Run(ctx, Systemctl, "stop", "--", unit); err != nil {
+					return nil, err
+				}
+				defer env.Run.Run(context.WithoutCancel(ctx), Systemctl, "start", "--no-block", "--", unit) //nolint:errcheck
+			}
+			return syncthing.Import(env.Syncthing, []byte(a.Cert), []byte(a.Key), []byte(a.Config), env.PublicFile)
 		}),
 		// Taking the volume down when a drive goes missing from a running unit, and up again when it's back (0022).
 		Define("storage.stop", true, func(ctx context.Context, _ *NoArgs) (any, error) {
@@ -206,6 +241,52 @@ func (a *AddArgs) Validate() error {
 // Redacted implements Redacter.
 func (a *AddArgs) Redacted() any {
 	return map[string]string{"device": a.Device, "mode": a.Mode, "key_suffix": "[redacted]"}
+}
+
+// ReplaceArgs names the pool drive to replace (its LUKS UUID) and the drive to erase in its place.
+type ReplaceArgs struct {
+	PrepareArgs
+	Old string `json:"old"`
+}
+
+var memberUUID = regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`)
+
+// Validate implements Args.
+func (a *ReplaceArgs) Validate() error {
+	if !memberUUID.MatchString(a.Old) {
+		return errors.New("old is a pool drive's UUID")
+	}
+	return a.PrepareArgs.Validate()
+}
+
+// Redacted implements Redacter.
+func (a *ReplaceArgs) Redacted() any {
+	return map[string]string{"device": a.Device, "old": a.Old, "key_suffix": "[redacted]"}
+}
+
+// ImportArgs is an existing Syncthing's certificate, key and configuration (cert.pem, key.pem, config.xml).
+type ImportArgs struct {
+	Cert   string `json:"cert"`
+	Key    string `json:"key"`
+	Config string `json:"config"`
+}
+
+// Validate implements Args. The request limit bounds the sizes; Import checks the contents.
+func (a *ImportArgs) Validate() error {
+	switch {
+	case !strings.Contains(a.Cert, "-----BEGIN CERTIFICATE-----"):
+		return errors.New("cert is Syncthing's cert.pem")
+	case !strings.Contains(a.Key, "PRIVATE KEY-----"):
+		return errors.New("key is Syncthing's key.pem")
+	case !strings.Contains(a.Config, "<configuration"):
+		return errors.New("config is Syncthing's config.xml")
+	}
+	return nil
+}
+
+// Redacted implements Redacter.
+func (a *ImportArgs) Redacted() any {
+	return map[string]any{"cert": len(a.Cert), "key": "[redacted]", "config": len(a.Config)}
 }
 
 // checkKeySuffix loads the unit's identity and checks the characters someone typed are the end of its key.
@@ -302,6 +383,53 @@ func (a *RebootArgs) Validate() error {
 		return errors.New("reason must be 1-200 characters of plain text")
 	}
 	return nil
+}
+
+// Updates is system.updates' answer.
+type Updates struct {
+	LastCheck   time.Time `json:"last_check,omitzero"`   // the package lists last updated successfully
+	LastUpgrade time.Time `json:"last_upgrade,omitzero"` // unattended-upgrades last ran
+	LastRun     time.Time `json:"last_run,omitzero"`     // the last run in its log
+	Errors      []string  `json:"errors,omitempty"`      // that run's errors
+}
+
+func updatesStatus(aptDir, logPath string) Updates {
+	var u Updates
+	mtime := func(name string) time.Time {
+		if fi, err := os.Stat(filepath.Join(aptDir, name)); err == nil {
+			return fi.ModTime().UTC()
+		}
+		return time.Time{}
+	}
+	u.LastCheck = mtime("update-success-stamp")
+	u.LastUpgrade = mtime("unattended-upgrades-stamp")
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		return u
+	}
+	// The last run starts with this line; its errors are the ERROR lines after it.
+	lines := strings.Split(string(data), "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.Contains(l, "Starting unattended upgrades script") {
+			start = i
+		}
+	}
+	if start < 0 {
+		return u
+	}
+	if t, err := time.ParseInLocation("2006-01-02 15:04:05", strings.SplitN(lines[start], ",", 2)[0], time.Local); err == nil {
+		u.LastRun = t.UTC()
+	}
+	for _, l := range lines[start:] {
+		if _, msg, ok := strings.Cut(l, " ERROR "); ok && len(u.Errors) < 5 {
+			if len(msg) > 300 {
+				msg = msg[:300] + "..."
+			}
+			u.Errors = append(u.Errors, strings.TrimSpace(msg))
+		}
+	}
+	return u
 }
 
 // RebootRequired is system.reboot-required's answer, from Debian's /run/reboot-required files.

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # End-to-end test of installing and updating squirrel from its apt repository (tasks 0067, 0014), in containers:
 #
-#  1. Builds squirrel 0.1.0 and 0.2.0 (amd64) and a keyring package from a throwaway signing key.
+#  1. Builds squirrel 0.1.0, 0.2.0 and a broken 0.3.0 (amd64) and a keyring package from a throwaway signing key.
 #  2. Serves a signed repository holding 0.1.0, boots Debian trixie with systemd, installs an extra package and edits
 #     a configuration file by hand (the owner's own changes, S22), then runs scripts/install.sh.
 #  3. Checks the services, publishes 0.2.0, runs unattended-upgrade, and checks that 0.2.0 is running and the owner's
 #     changes survived.
-#  4. Re-signs the repository with a stranger's key and checks that apt refuses it.
+#  4. Publishes the broken 0.3.0, and checks it's rolled back to 0.2.0 and not installed again.
+#  5. Re-signs the repository with a stranger's key and checks that apt refuses it.
 #
 # Usage: test/apt-e2e.sh    (SQUIRREL_E2E_KEEP=1 keeps the containers for a look.) Needs Docker (privileged containers), gpg, apt-ftparchive (apt-utils).
 # The drive steps use the host kernel: loop devices, device-mapper volumes (released at the end) and dm-raid, which
@@ -57,8 +58,8 @@ sleep 2
 step "packages"
 rm -rf dist
 make --no-print-directory deb-keyring KEYS_DIR="$tmp/keys" KEYRING_VERSION=2000.01.01 >/dev/null
-mkdir -p "$tmp/v1" "$tmp/v2"
-for v in 0.1.0 0.2.0; do
+mkdir -p "$tmp/v1" "$tmp/v2" "$tmp/v3"
+for v in 0.1.0 0.2.0 0.3.0; do
   make --no-print-directory deb ARCH=amd64 DEB_VERSION="$v" VERSION="v$v" >/dev/null
 done
 scripts/package-tool syncthing amd64 >/dev/null
@@ -69,6 +70,12 @@ for v in 1 2; do
   cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel-caddy_*_amd64.deb dist/squirrel-restic_*_amd64.deb \
     dist/squirrel-rest-server_*_amd64.deb "dist/squirrel_0.$v.0_amd64.deb" "$tmp/v$v/"
 done
+# 0.3.0 is broken on purpose: its manager exits at once. The repository keeps 0.2.0 beside it, as the real one keeps
+# the last few releases, so a rollback can install it again.
+rm -rf "$tmp/broken"; dpkg-deb -R dist/squirrel_0.3.0_amd64.deb "$tmp/broken"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/broken/usr/bin/squirrel-manager"
+dpkg-deb --root-owner-group -b "$tmp/broken" "$tmp/v3/squirrel_0.3.0_amd64.deb" >/dev/null
+cp "$tmp/v2/"*.deb "$tmp/v3/"
 publish() { # DEBDIR
   SIGNING_KEY="$fpr" scripts/apt-repo "$tmp/site/apt" stable="$1" >/dev/null
   cp dist/keyring/squirrel-archive-keyring.asc "$tmp/site/apt/"
@@ -265,7 +272,7 @@ step "a drive: encrypted, pooled, holding what was there, and never mistaken for
 # A loop device stands in for a USB drive (task 0020); the helper offers loop devices only with this drop-in. The
 # container's /dev has only the loop devices the host had when it started: make the next one's node if it's missing.
 attach() {
-  out "truncate -s $2 /root/$1.img && n=\$(losetup -f) && { [ -e \$n ] || mknod \$n b 7 \${n#/dev/loop}; } && losetup --show \$n /root/$1.img"
+  out "truncate -s $2 /root/$1.img && n=\$(losetup -f | cut -d' ' -f1) && { [ -e \$n ] || mknod \$n b 7 \${n#/dev/loop}; } && losetup --show \$n /root/$1.img"
 }
 in_unit 'mkdir -p /etc/systemd/system/squirrel-helper.service.d &&
   printf "[Service]\nEnvironment=SQUIRREL_STORAGE_ALLOW_LOOP=1\n" > /etc/systemd/system/squirrel-helper.service.d/test.conf &&
@@ -302,7 +309,7 @@ in_unit 'systemctl start squirrel-syncthing squirrel-rest-server' || fail "the d
 in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data isn't back"
 echo "ok: a drive becomes the encrypted pool with what was there, and a missing drive keeps the services off"
 
-step "more drives: one adds space online, another makes a mirror, and half a mirror runs only when the owner says so"
+step "more drives: space online, a mirror, half a mirror only when the owner says so, and replacing drives"
 lvsize() { out 'DM_DISABLE_UDEV=1 lvm lvs --noheadings --nosuffix --units m -o lv_size squirrel/data' | tr -d ' ' | cut -d. -f1; }
 fssize() { out 'df -m --output=size /srv/squirrel/data | tail -1' | tr -d ' '; }
 before="$(fssize)"
@@ -312,6 +319,21 @@ grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode device=$dev2 -d mode=s
   || { out 'journalctl -u squirrel-helper -n 20'; fail "adding space failed"; }
 [ "$(fssize)" -gt $((before + 300)) ] || fail "the filesystem didn't grow ($before MB, now $(fssize) MB)"
 [ "$(out 'systemctl is-active squirrel-syncthing')" = active ] || fail "adding space stopped Syncthing"
+# Replace the second drive with a bigger one: its data moves over (pvmove under systemd), it leaves, and the volume
+# takes the extra space.
+uuid2="$(out "cryptsetup luksUUID $dev2")"
+dev2b="$(attach drive2b 500M)"
+[ -n "$uuid2" ] && [ -n "$dev2b" ] || fail "no drive to replace with"
+before="$(fssize)"
+grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode old=$uuid2 --data-urlencode device=$dev2b -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/replace")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "replacing a drive failed"; }
+replaced() { ! grep -q "being replaced" <<<"$(storage_page)"; }
+for _ in $(seq 180); do replaced && break; sleep 1; done
+replaced || { out 'journalctl -u squirrel-drive-move -n 20'; out 'journalctl -u squirrel-manager -n 20'; fail "the replacement didn't finish"; }
+in_unit "! cryptsetup status squirrel-$uuid2 >/dev/null" || fail "the old drive is still open"
+[ "$(fssize)" -gt $((before + 50)) ] || fail "the filesystem didn't take the new drive's extra space ($before MB, now $(fssize) MB)"
+in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data didn't survive the move"
+in_unit "losetup -d $dev2"
 dev3="$(attach drive3 1G)"
 [ -n "$dev3" ] || fail "no third loop device"
 grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode device=$dev3 -d mode=mirror -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/add")" \
@@ -329,7 +351,27 @@ grep -q "^303" <<<"$(via "-d confirm=yes https://$id.local/settings/storage/degr
 for _ in $(seq 30); do [ "$(out 'systemctl is-active squirrel-syncthing')" = active ] && break; sleep 1; done
 in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data isn't there on one drive"
 grep -q "running on one drive" <<<"$(storage_page)" || fail "the Storage page doesn't say the mirror is on one drive"
-echo "ok: drives add space online or a mirror, and half a mirror runs only with the owner's go-ahead"
+# Replace the missing half: the mirror rebuilds on a new drive, and the missing one leaves the pool.
+missing="$(out 'cat /var/lib/squirrel/identity/storage.json' | tr -d ' \n' | grep -o '"uuid":"[^"]*"' | cut -d'"' -f4 |
+  while read -r u; do in_unit "blkid --uuid $u" >/dev/null 2>&1 || echo "$u"; done)"
+[ -n "$missing" ] || fail "no missing drive in the pool's state"
+dev4="$(attach drive4 1G)"
+grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode old=$missing --data-urlencode device=$dev4 -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/replace")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "replacing the missing half failed"; }
+for _ in $(seq 120); do grep -q "either drive can fail" <<<"$(storage_page | tr '\n' ' ')" && break; sleep 1; done
+grep -q "either drive can fail" <<<"$(storage_page | tr '\n' ' ')" || { storage_page | sed -n '/<main/,/<\/main>/p'; fail "the mirror didn't rebuild"; }
+grep -q "$missing" <<<"$(out 'cat /var/lib/squirrel/identity/storage.json')" && fail "the missing drive is still in the pool"
+# Replace the first half while it's there: a third copy, then the old drive (and the one its copy spanned) leave.
+uuid1="$(out "cryptsetup luksUUID $dev")"
+dev5="$(attach drive5 1G)"
+grep -q "^303" <<<"$(via "--max-time 600 --data-urlencode old=$uuid1 --data-urlencode device=$dev5 -d erase=yes -d key_suffix=$suffix https://$id.local/settings/storage/replace")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "replacing a mirror half failed"; }
+for _ in $(seq 180); do replaced && break; sleep 1; done
+replaced || { out 'journalctl -u squirrel-manager -n 20'; fail "the mirror replacement didn't finish"; }
+[ "$(out 'DM_DISABLE_UDEV=1 lvm pvs --noheadings -o pv_name' | grep -c squirrel)" = 2 ] || { out 'DM_DISABLE_UDEV=1 lvm pvs'; fail "the mirror isn't on two drives"; }
+in_unit "! cryptsetup status squirrel-$uuid1 >/dev/null" || fail "the old half is still open"
+in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data didn't survive the replacement"
+echo "ok: drives add space online or a mirror, are replaced online, and half a mirror runs only with the owner's go-ahead"
 
 step "notifications: a webhook set up in the dashboard gets the test message"
 # A webhook receiver next to the repository (the python image has what it takes).
@@ -350,6 +392,35 @@ grep -q "webhook: sent" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b
 grep -q '"key":"test".*"unit":"'"$id"'"' <<<"$(docker exec "$web" cat /tmp/hook.log)" || fail "the webhook didn't get the test message"
 echo "ok: notifications reach a webhook set up in the dashboard"
 
+step "an existing Syncthing brought over: its identity, devices and folders"
+in_unit '/usr/libexec/squirrel/syncthing generate --home=/root/oldhub --no-port-probing' > "$tmp/gen.log" 2>&1 || { cat "$tmp/gen.log"; fail "couldn't make the old hub"; }
+oldid="$(grep -o '[A-Z0-9]\{7\}\(-[A-Z0-9]\{7\}\)\{7\}' "$tmp/gen.log" | head -1)"
+[ -n "$oldid" ] || { cat "$tmp/gen.log"; fail "no device ID for the old hub"; }
+in_unit "sed -i 's|</configuration>|<folder id=\"old-docs\" label=\"Old docs\" path=\"/mnt/disk/Archive\" type=\"sendreceive\"><device id=\"$oldid\"></device></folder></configuration>|' /root/oldhub/config.xml"
+code="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar -H 'Origin: https://$id.local' -o /tmp/import.html -w '%{http_code}' \
+  -F confirm=yes -F cert=@/root/oldhub/cert.pem -F key=@/root/oldhub/key.pem -F config=@/root/oldhub/config.xml https://$id.local/settings/syncthing")"
+if [ "$code" != 200 ] || ! grep -q "$oldid" <<<"$(out 'cat /tmp/import.html')"; then out 'cat /tmp/import.html'; fail "the import failed ($code)"; fi
+grep -q "$oldid" <<<"$(out 'cat /var/lib/squirrel/unit.json')" || fail "the unit's public facts keep the old device ID"
+in_unit 'test -d /srv/squirrel/data/sync/Archive/.stfolder' || fail "the folder wasn't made on the data volume"
+# shellcheck disable=SC2016 # expanded in the container
+stid() { out 'set -a; . /var/lib/squirrel/manager/syncthing.env; curl -fs -H "X-API-Key: $STGUIAPIKEY" 127.0.0.1:8384/rest/system/status' | grep -o '"myID": *"[^"]*"'; }
+for _ in $(seq 60); do grep -q "$oldid" <<<"$(stid)" && break; sleep 1; done
+grep -q "$oldid" <<<"$(stid)" || { stid; fail "Syncthing isn't running as the old hub"; }
+echo "ok: Syncthing runs as the old hub, with its folder on the data volume"
+
+step "metrics for the owner's monitoring"
+grep -q "^303" <<<"$(via "-d action=new https://$id.local/settings/metrics")" || fail "couldn't turn metrics on"
+token="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/notifications" | grep -o '<code class="token">[^<]*' | cut -d'>' -f2)"
+[ -n "$token" ] || fail "no metrics token on the page"
+scrape() { out "curl -sk --resolve $id.local:443:127.0.0.1 $1 https://$id.local/metrics"; }
+metrics="$(scrape "-H 'Authorization: Bearer $token'")"
+for want in '^squirrel_info{version="v0.1.0",unit="'"$id"'",hub="true"' '^squirrel_storage_mounted 1$' '^squirrel_storage_drive_present{' \
+  '^squirrel_system_memory_bytes{kind="total"}' '^squirrel_reconcile_passes_total [1-9]'; do
+  grep -q "$want" <<<"$metrics" || { echo "$metrics"; fail "the metrics lack $want"; }
+done
+[ "$(scrape "-o /dev/null -w '%{http_code}'")" = 401 ] || fail "metrics answered without the token"
+echo "ok: metrics reach a scraper with the token, through Caddy, and no one else"
+
 step "unattended update to 0.2.0"
 publish "$tmp/v2"
 in_unit 'apt-get update -qq && unattended-upgrade -v' > "$tmp/uu.log" 2>&1 || { cat "$tmp/uu.log"; fail "unattended-upgrade failed"; }
@@ -360,6 +431,44 @@ grep -q '"version":"v0.2.0"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" || fa
 grep -q "the owner was here" <<<"$(out 'tail -1 /etc/nanorc')" || fail "the owner's edit was lost"
 grep -q "install ok installed" <<<"$(pkg_field nano Status)" || fail "the owner's package was removed"
 echo "ok: 0.2.0 installed unattended and running; the owner's package and edit survived"
+
+step "a restart an update needs"
+in_unit 'echo linux-image-test > /run/reboot-required.pkgs && touch /run/reboot-required'
+rev="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/updates" | sed -n 's/.*name="revision" value="\([0-9]*\)".*/\1/p')"
+# Saving with automatic restarts off reconciles at once, and keeps the container up.
+grep -q "^303" <<<"$(via "--data-urlencode revision=$rev -d window=03:30 https://$id.local/settings/updates")" \
+  || fail "couldn't save the update settings"
+for _ in $(seq 20); do
+  page="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/updates")"
+  grep -q "needs a restart (linux-image-test)" <<<"$page" && break; sleep 1
+done
+grep -q "needs a restart (linux-image-test)" <<<"$page" || { echo "$page"; fail "the restart isn't shown"; }
+grep -q "Automatic restarts are off" <<<"$page" || fail "automatic restarts are still on"
+! grep -q "failed:" <<<"$page" || { echo "$page"; fail "the unattended run is shown as failed"; }
+in_unit 'rm /run/reboot-required /run/reboot-required.pkgs'
+echo "ok: the dashboard shows the restart an update needs"
+
+step "a broken release is rolled back"
+# 0.3.0's manager exits at once. After its grace period (none here), the checker reinstalls 0.2.0 and pins 0.3.0.
+in_unit 'systemctl stop squirrel-rollback.timer && rm -f /var/lib/squirrel/rollback.json'
+grep -q "0.2.0 is the baseline" <<<"$(out 'squirrel-helper rollback-check')" || { out 'squirrel-helper rollback-check'; fail "no baseline"; }
+publish "$tmp/v3"
+in_unit 'apt-get update -qq && unattended-upgrade' > "$tmp/uu3.log" 2>&1 || { cat "$tmp/uu3.log"; fail "unattended-upgrade failed"; }
+grep -qx 0.3.0 <<<"$(pkg_field squirrel Version)" || { cat "$tmp/uu3.log"; fail "0.3.0 wasn't installed"; }
+sleep 3
+in_unit 'squirrel-helper rollback-check --grace 0' > "$tmp/rollback.log" 2>&1 || { cat "$tmp/rollback.log"; fail "the rollback failed"; }
+grep -q "rolled back to 0.2.0" "$tmp/rollback.log" || { cat "$tmp/rollback.log"; fail "nothing was rolled back"; }
+grep -qx 0.2.0 <<<"$(pkg_field squirrel Version)" || fail "0.2.0 isn't installed again"
+for _ in $(seq 20); do grep -q v0.2.0 <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+grep -q '"version":"v0.2.0"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" || fail "the manager isn't running as v0.2.0"
+in_unit 'unattended-upgrade' > "$tmp/uu4.log" 2>&1 || true
+grep -qx 0.2.0 <<<"$(pkg_field squirrel Version)" || fail "unattended-upgrade installed the bad release again"
+for _ in $(seq 20); do
+  page="$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/settings/updates")"
+  grep -q "0.3.0 didn't work on this unit" <<<"$page" && break; sleep 1
+done
+grep -q "0.3.0 didn't work on this unit" <<<"$page" || { echo "$page"; fail "the rollback isn't shown"; }
+echo "ok: a release whose manager doesn't start is replaced by the last good one, and isn't installed again"
 
 step "a repository signed by a stranger"
 export GNUPGHOME="$tmp/stranger"; mkdir -m 700 "$GNUPGHOME"

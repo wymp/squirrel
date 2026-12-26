@@ -1,0 +1,40 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+<section class="card narrow">
+  <h1>Bring over a Syncthing</h1>
+  {{with .Imported}}
+  <p>This unit's Syncthing device ID is now <code>{{.DeviceID}}</code>, with {{.Devices}} device{{if ne .Devices 1}}s{{end}}
+  (itself included). The folders:</p>
+  <table>
+    <thead><tr><th>Folder</th><th>Was</th><th>Is now</th></tr></thead>
+    <tbody>
+    {{range .Folders}}<tr><td>{{if .Label}}{{.Label}}{{else}}{{.ID}}{{end}}</td><td><code>{{.Old}}</code></td><td><code>{{.New}}</code></td></tr>{{end}}
+    </tbody>
+  </table>
+  <p class="hint">Turn the old Syncthing off for good: two Syncthings with the same identity confuse every device. This
+  unit's card still shows its original device ID; the one above is what devices see now.</p>
+  {{else}}
+  {{if not .Doc.Capabilities.SyncHub}}<p class="state bad">This unit isn't a sync hub.</p>{{end}}
+  <p>A computer or Raspberry Pi that already runs Syncthing as your hub can hand over to this unit without re-pairing
+  a single device: this unit takes over its identity, devices and folders.</p>
+  <ol class="steps">
+    <li>Stop Syncthing on the old hub.</li>
+    <li>Copy each folder's files onto this unit, into <code>/srv/squirrel/data/sync/</code> and a directory with the
+    same name as on the old hub (Docs for <code>/mnt/disk/Docs</code>). Files already there aren't downloaded again.</li>
+    <li>Choose its three files from Syncthing's home (<code>~/.local/state/syncthing</code>, or
+    <code>~/.config/syncthing</code> on older versions).</li>
+  </ol>
+  <form method="post" action="/settings/syncthing" enctype="multipart/form-data">
+    <label for="cert">cert.pem</label>
+    <input id="cert" name="cert" type="file" required>
+    <label for="key">key.pem</label>
+    <input id="key" name="key" type="file" required>
+    <label for="config">config.xml</label>
+    <input id="config" name="config" type="file" required>
+    <label><input type="checkbox" name="confirm" value="yes" required class="inline"> Replace this unit's Syncthing
+    identity, devices and folders</label>
+    <button type="submit">Import</button>
+  </form>
+  {{end}}
+</section>
+{{end}}

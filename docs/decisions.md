@@ -249,6 +249,10 @@ and target, repository sizes, check results). For owners who run their own monit
 
 *Origin:* the author's monitoring project asked for exactly this, rather than installing agents on appliances.
 
+**History:**
+- 2026-12-26: as built (task 0064): off until the owner makes a token in Settings → Notifications; the metrics come
+  from the same sources as the notifications; [docs/metrics.md](metrics.md) lists them.
+
 ## S20: One repository per source, with private rest-server accounts (Proposed)
 
 A target keeps one restic repository per source, at `restic/<source ID>/` on its drive, holding all of that

@@ -309,6 +309,9 @@ The setup wizard deletes these files once you've confirmed you have the card.
 `, info.UnitID, CardFile, CardTextFile, info.UnitID)
 }
 
+// SaveState replaces the unit's bundle in its identity directory (an imported Syncthing identity, task 0049).
+func SaveState(stateDir string, b *Bundle) error { return saveState(stateDir, b) }
+
 func saveState(stateDir string, b *Bundle) error {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return err

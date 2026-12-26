@@ -7,9 +7,19 @@ import (
 )
 
 type fakeControl struct {
-	st      Status
-	stopped int
-	started int
+	st        Status
+	stopped   int
+	started   int
+	continued int
+	done      bool
+}
+
+func (f *fakeControl) Continue(context.Context) (bool, error) {
+	f.continued++
+	if f.done {
+		f.st.Replacing = nil
+	}
+	return f.done, nil
 }
 
 func (f *fakeControl) Status(context.Context) (*Status, error) { s := f.st; return &s, nil }
@@ -35,8 +45,17 @@ func TestReconciler(t *testing.T) {
 	if o, _ := r.Reconcile(ctx); !o.Changed || f.started != 1 {
 		t.Errorf("back: %+v", o)
 	}
-	if o, _ := r.Reconcile(ctx); o.Changed || o.Message != "the volume is up on 2 drives" {
+	if o, _ := r.Reconcile(ctx); o.Changed || o.Message != "the volume is up on 2 drives" || f.continued != 0 {
 		t.Errorf("steady: %+v", o)
+	}
+	// A replacement under way is moved along each pass until it's done.
+	f.st.Replacing = &Replacement{Old: "a", New: "c"}
+	if o, _ := r.Reconcile(ctx); o.Changed || f.continued != 1 {
+		t.Errorf("replacing: %+v", o)
+	}
+	f.done = true
+	if o, _ := r.Reconcile(ctx); !o.Changed || f.continued != 2 || f.st.Replacing != nil {
+		t.Errorf("replaced: %+v", o)
 	}
 	// A mirror carries on with a drive missing.
 	f.st.Mode, f.st.Drives[1].Present = ModeMirror, false

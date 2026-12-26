@@ -21,7 +21,7 @@ The manager runs as its own user, and every privileged action in the codebase go
   handler runs. Commands run by absolute path with a fixed argument list and a minimal environment, never a shell.
   Every request, accepted or not, goes to the audit log (JSON in the journal), with secrets redacted by arguments
   that implement `Redacter`. Operations that change the system run one at a time; a panic becomes an error. Requests
-  are limited to 64 KiB.
+  are limited to 256 KiB (an imported Syncthing configuration is the largest).
 - **Operations so far:** `ping`, `service.status` and `service.restart` (only `squirrel-*.service` units, not the
   helper itself), `system.reboot-required` (Debian's `/run/reboot-required` files), `system.reboot` (with a plain-text
   reason), `boot.remove-card-files` (for the wizard, 0066 step 6). Drive, network and update operations come with
@@ -35,5 +35,9 @@ The manager runs as its own user, and every privileged action in the codebase go
 - **Storage (2026-12-26, tasks 0020 and 0022):** `storage.list`, `storage.status` and `storage.prepare` (which needs
   the unit key's last characters, redacted in the audit log), and `squirrel-helper storage-up` for
   `squirrel-storage.service`. Without udev (a container) commands get `DM_DISABLE_UDEV=1`.
-- **Left:** the manager has no privileged actions yet. Each task that adds one adds a helper operation; "done when"
+- **Pool changes (2026-12-26, task 0058):** `storage.add`, `storage.replace` and `storage.continue`,
+  `storage.allow-degraded`, and `storage.stop`/`storage.start` for a drive pulled while running (0022).
+- **Updates (2026-12-26, task 0014):** `system.updates` (apt's periodic stamps and the latest unattended-upgrades
+  run's errors); the manager's `updates` reconciler uses it with `system.reboot-required` and `system.reboot`.
+- **Left:** each task that adds one adds a helper operation; "done when"
   is checked again as they land.

@@ -446,3 +446,30 @@ func TestStoragePrepareNeedsTheKey(t *testing.T) {
 		t.Error("the key's characters in the audit log")
 	}
 }
+
+func TestUpdatesStatus(t *testing.T) {
+	dir := t.TempDir()
+	apt := filepath.Join(dir, "periodic")
+	os.MkdirAll(apt, 0o755)
+	os.WriteFile(filepath.Join(apt, "update-success-stamp"), nil, 0o644)
+	old := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(filepath.Join(apt, "update-success-stamp"), old, old)
+	log := filepath.Join(dir, "unattended-upgrades.log")
+	os.WriteFile(log, []byte(`2026-12-24 06:25:01,100 INFO Starting unattended upgrades script
+2026-12-24 06:25:09,200 ERROR an old error
+2026-12-25 06:31:02,300 INFO Starting unattended upgrades script
+2026-12-25 06:31:03,400 INFO Allowed origins are: origin=Debian
+2026-12-25 06:31:40,500 ERROR Installing the upgrades failed!
+2026-12-25 06:31:40,600 ERROR error message: installArchives() failed
+`), 0o640)
+	u := updatesStatus(apt, log)
+	if u.LastCheck.IsZero() || time.Since(u.LastCheck) < 47*time.Hour || !u.LastUpgrade.IsZero() {
+		t.Errorf("stamps %+v", u)
+	}
+	if len(u.Errors) != 2 || u.Errors[0] != "Installing the upgrades failed!" || u.LastRun.Local().Format("2006-01-02 15:04") != "2026-12-25 06:31" {
+		t.Errorf("last run %+v", u)
+	}
+	if u := updatesStatus(filepath.Join(dir, "none"), filepath.Join(dir, "none.log")); !u.LastCheck.IsZero() || u.Errors != nil {
+		t.Errorf("nothing there: %+v", u)
+	}
+}

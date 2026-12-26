@@ -17,6 +17,7 @@ import (
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
+	"github.com/wymp/squirrel/internal/updates"
 )
 
 // Thresholds.
@@ -27,6 +28,8 @@ const (
 	Stale = 3 * 24 * time.Hour
 	// Grace for conditions that come and go: a reconciler failing, the target failing to reach a repository.
 	Grace = time.Hour
+	// UpdatesStale: no successful check for updates for this long.
+	UpdatesStale = 7 * 24 * time.Hour
 )
 
 // Sources is where the problems come from; any may be nil on a unit without that part.
@@ -38,6 +41,7 @@ type Sources struct {
 	Maintenance  func() (*maintain.State, error)
 	Results      func() (map[string]reconcile.Result, int)
 	Storage      func(ctx context.Context) (*storage.Status, error)
+	Updates      func() *updates.Status
 	Now          func() time.Time
 }
 
@@ -158,6 +162,30 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 					". Syncthing, backups and the backup target are stopped until it's back.", Grace: time.Minute})
 			}
 		}
+	}
+
+	// Automatic updates (task 0014): not checked for a week, or the last run failed.
+	if s.Updates != nil {
+		if u := s.Updates(); u != nil {
+			if !u.LastCheck.IsZero() && now.Sub(u.LastCheck) > UpdatesStale {
+				add(notify.Alert{Key: "updates:stale", Title: "Updates aren't being checked", Message: fmt.Sprintf(
+					"The last successful check for updates was %s ago. Check the unit's internet connection.", ago(now.Sub(u.LastCheck)))})
+			}
+			if rb := u.RolledBack; rb != nil && now.Sub(rb.At) < UpdatesStale {
+				add(notify.Alert{Key: "updates:rolledback", Title: "An update was rolled back", Message: fmt.Sprintf(
+					"Squirrel %s didn't work on this unit (%s), so %s was put back. A later release installs as usual.", rb.From, rb.Reason, rb.To)})
+			}
+			if len(u.Errors) > 0 && now.Sub(u.LastRun) < UpdatesStale {
+				add(notify.Alert{Key: "updates:failed", Title: "Updates failed to install", Message: strings.Join(u.Errors, " ")})
+			}
+		}
+	}
+
+	// The recovery kit (task 0047): a hub whose backups can't be restored without it, until the owner has kept it.
+	if doc.Capabilities.SyncHub && len(doc.Backups.Destinations) > 0 && !doc.RecoveryKit.Current(doc) {
+		add(notify.Alert{Key: "recovery-kit", Title: "Keep your recovery kit", Grace: Grace, Message: "Print or save the " +
+			"recovery kit (Settings → Recovery kit) and keep it with the unit card: without it, your backups can't be " +
+			"restored if this unit is lost."})
 	}
 
 	// Reconcilers that keep failing.

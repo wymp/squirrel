@@ -38,13 +38,15 @@
   <p class="state{{if or .Pool.Problem .Pool.Degraded}} bad{{end}}">{{if .Pool.Problem}}Problem: {{.Pool.Problem}}.{{if not .Pool.Mounted}} Syncthing,
   backups and the backup target stay stopped until it's fixed: nothing is lost, and nothing is written to the SD card
   instead.{{end}}{{else}}The data volume is mounted: {{size .Pool.Free}} free of {{size .Pool.Size}}.{{end}}
-  {{if eq .Pool.Mode "mirror"}}{{if .Pool.Degraded}}The mirror is running on one drive.{{else if .Pool.Mounted}}{{if lt .Pool.Synced 100.0}}The
+  {{if eq .Pool.Mode "mirror"}}{{if .Pool.Degraded}}{{if not .Pool.Problem}}The mirror is running on one drive.{{end}}{{else if .Pool.Mounted}}{{if lt .Pool.Synced 100.0}}The
   mirror is copying onto the new drive: {{printf "%.0f" .Pool.Synced}}% done.{{else}}Mirrored: either drive can fail without
-  losing anything.{{end}}{{end}}{{end}}</p>
+  losing anything.{{end}}{{end}}{{end}}
+  {{with .Pool.Replacing}}A drive is being replaced{{if and (ne $.Pool.Mode "mirror") $.Pool.Moved}}: {{printf "%.0f" $.Pool.Moved}}% of its data
+  has moved{{end}}. Keep both drives connected until it's done.{{end}}</p>
   <table>
     <tbody>
     {{range .Pool.Drives}}
-      <tr{{if not .Present}} class="bad"{{end}}><td>{{.Describe}}</td><td>{{size .Size}}</td><td>{{if .Present}}connected{{else}}missing{{end}}</td></tr>
+      <tr{{if not .Present}} class="bad"{{end}}><td>{{.Describe}}</td><td>{{size .Size}}</td><td>{{if not .Present}}missing{{else if $.Pool.Leaving .UUID}}leaving{{else}}connected{{end}}</td></tr>
     {{end}}
     </tbody>
   </table>
@@ -59,7 +61,7 @@
   </form>
   {{end}}
   {{$any := false}}{{range .Drives}}{{if .Preparable}}{{$any = true}}{{end}}{{end}}
-  {{if $any}}
+  {{if and $any (ne .Pool.Mode "mirror") (not .Pool.Replacing)}}
   <form method="post" action="/settings/storage/add">
     <h2>Add a drive</h2>
     <fieldset class="choices">
@@ -83,6 +85,33 @@
     <label for="add_key_suffix">The last 4 characters of the unit key</label>
     <input id="add_key_suffix" name="key_suffix" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
     <button type="submit">Erase and add this drive</button>
+  </form>
+  {{end}}
+  {{if and $any .Pool.Mounted (not .Pool.Replacing)}}
+  <form method="post" action="/settings/storage/replace">
+    <h2>Replace a drive</h2>
+    <p class="hint">For a drive that failed, is failing, or is too small. {{if eq .Pool.Mode "mirror"}}The mirror copies
+    onto the new drive, which must be at least as big as the volume; a drive still connected leaves once the copy is
+    done.{{else}}Its data moves onto the new drive, which must hold it all, and then it leaves the pool. Without a
+    mirror, a drive that's already gone can't be replaced: its data is lost.{{end}}</p>
+    <fieldset class="choices">
+      <legend>The drive to replace</legend>
+      {{range .Pool.Drives}}{{if or .Present (eq $.Pool.Mode "mirror")}}
+      <label><input type="radio" name="old" value="{{.UUID}}" required>
+        <span><strong>{{.Describe}}</strong>, {{size .Size}}{{if not .Present}}, missing{{end}}</span></label>
+      {{end}}{{end}}
+    </fieldset>
+    <fieldset class="choices">
+      <legend>The new drive</legend>
+      {{range .Drives}}{{if .Preparable}}
+      <label><input type="radio" name="device" value="{{.Path}}" required>
+        <span><strong>{{if .Model}}{{.Model}}{{else}}{{.Path}}{{end}}</strong>, {{size .Size}}{{if eq .State "data"}}. It has data on it: {{.Detail}}.{{end}}</span></label>
+      {{end}}{{end}}
+    </fieldset>
+    <label><input type="checkbox" name="erase" value="yes" required class="inline"> Erase everything on the new drive</label>
+    <label for="replace_key_suffix">The last 4 characters of the unit key</label>
+    <input id="replace_key_suffix" name="key_suffix" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
+    <button type="submit" class="secondary-plain">Erase and replace</button>
   </form>
   {{end}}
   {{else}}

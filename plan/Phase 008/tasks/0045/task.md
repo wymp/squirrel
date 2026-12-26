@@ -1,6 +1,6 @@
 # 0045 - Notifications
 
-**Status:** In progress (the framework, three channels and the backup events work; drive and update events wait for their features)  
+**Status:** In progress (the framework, three channels, and the backup, drive and update events work; SMART, nearly-full and MQTT left)  
 **Phase:** Phase 008 - Operations  
 **Depends on:** [0035 - Backup scheduler and runner](<../../../Phase 006/tasks/0035/task.md>)
 
@@ -39,5 +39,7 @@ Each event can be triggered on a test unit and arrives on every configured chann
 - **Verified:** unit tests (the tracker's once/grace/daily/resolved/retry/restart behaviour, each channel against a
   local server, every rule on a constructed unit, the settings page refusing header injection); `test/apt-e2e.sh`: a
   webhook set up in the dashboard receives the test message.
-- **Left:** drive events (missing, SMART, nearly full: with storage, 0020-0024), updates applied (0014), removable
-  copy overdue (0047), MQTT for Home Assistant (the webhook covers it for now), and the "done when" on a test unit.
+- **Drive and update events (2026-12-26):** a data drive missing (the volume down, or a mirror on one drive), from
+  storage (0022, 0058); updates not checked for 7 days, failing to install, or a release rolled back (0014).
+- **Left:** SMART and nearly-full drive events (0020, 0024), removable copy overdue (0038), MQTT for Home Assistant
+  (the webhook covers it for now), and the "done when" on a test unit.
