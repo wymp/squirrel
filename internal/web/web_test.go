@@ -180,8 +180,8 @@ func TestFirstRunAndLogin(t *testing.T) {
 		t.Errorf("the setup code as the password: %d", w.Code)
 	}
 	w = tt.do(post("/settings/password", url.Values{"password": {goodPw}, "again": {goodPw}}, sess))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Password saved") {
-		t.Fatalf("set password: %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup" {
+		t.Fatalf("set password: %d %s, want the setup wizard next", w.Code, w.Header().Get("Location"))
 	}
 	sess2 := sessionOf(w)
 	if hash := tt.secrets[PasswordSecret]; !strings.HasPrefix(hash, "$argon2id$") {
@@ -806,6 +806,69 @@ func TestRelayPairing(t *testing.T) {
 	})
 	if o, _ := tgRelay.Reconcile(ctx); !o.Changed {
 		t.Error("the target's tunnel wasn't stopped")
+	}
+}
+
+// TestSetupWizard walks the wizard for a target-only unit, and a hub's public-address step with an error.
+func TestSetupWizard(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	get := func(path string) string { return tt.do(req{method: "GET", path: path, cookie: sess}).Body.String() }
+	if !strings.Contains(get("/"), `href="/setup"`) {
+		t.Error("the overview doesn't offer setup")
+	}
+	if !strings.Contains(get("/setup"), unitID) {
+		t.Error("the welcome doesn't show the unit's name")
+	}
+	if w := tt.do(req{method: "GET", path: "/setup?step=nope", cookie: sess}); w.Code != http.StatusNotFound {
+		t.Errorf("an unknown step: %d", w.Code)
+	}
+	// Finishing before choosing a role goes back to the choice.
+	if w := tt.do(post("/setup/finish", url.Values{}, sess)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `name="role"`) {
+		t.Errorf("finish with no role: %d", w.Code)
+	}
+	rev := func() string { return strconv.FormatInt(tt.srv.Config.Get().Revision, 10) }
+	w := tt.do(post("/setup/role", url.Values{"revision": {rev()}, "role": {"target"}}, sess))
+	if caps := tt.srv.Config.Get().Capabilities; w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup?step=pair" || caps.SyncHub || !caps.BackupTarget {
+		t.Fatalf("role: %d %s %+v", w.Code, w.Header().Get("Location"), caps)
+	}
+	page := get("/setup?step=pair")
+	if !strings.Contains(page, `name="next" value="/setup?step=done"`) || !strings.Contains(page, "nothing needs forwarding") {
+		t.Errorf("the pairing step:\n%s", page)
+	}
+	// A pairing error stays in the wizard.
+	w = tt.do(post("/backups/pair", url.Values{"address": {""}, "code": {"x"}, "next": {"/setup?step=done"}}, sess))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Setting up") {
+		t.Errorf("a pairing error: %d", w.Code)
+	}
+	if !strings.Contains(get("/setup?step=done"), "backup target") {
+		t.Error("the summary")
+	}
+	if w := tt.do(post("/setup/finish", url.Values{}, sess)); w.Code != http.StatusSeeOther || !tt.srv.Config.Get().Unit.SetupComplete {
+		t.Fatalf("finish: %d", w.Code)
+	}
+	if strings.Contains(get("/"), "Finish setting up") {
+		t.Error("the overview still offers setup")
+	}
+
+	// A hub: the public step's errors stay in the wizard, and saving goes on to the summary; next can't leave it.
+	w = tt.do(post("/setup/role", url.Values{"revision": {rev()}, "role": {"both"}}, sess))
+	if w.Header().Get("Location") != "/setup?step=public" {
+		t.Fatalf("role both: %s", w.Header().Get("Location"))
+	}
+	w = tt.do(post("/settings/public", url.Values{"revision": {rev()}, "duckdns": {"home"}, "next": {"/setup?step=done"}}, sess))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Setting up") || !strings.Contains(w.Body.String(), "DuckDNS token") {
+		t.Errorf("a public-address error: %d", w.Code)
+	}
+	form := url.Values{"revision": {rev()}, "duckdns": {"home"}, "token": {"0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"}, "next": {"https://evil.example/"}}
+	if w := tt.do(post("/settings/public", form, sess)); w.Header().Get("Location") != "/settings/public?saved=on" {
+		t.Errorf("an outside next: %s", w.Header().Get("Location"))
+	}
+	form.Set("revision", rev())
+	form.Set("next", "/setup?step=done")
+	if w := tt.do(post("/settings/public", form, sess)); w.Header().Get("Location") != "/setup?step=done" {
+		t.Errorf("saving in the wizard: %s", w.Header().Get("Location"))
 	}
 }
 

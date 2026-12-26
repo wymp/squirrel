@@ -70,3 +70,7 @@ textarea { font-family: ui-monospace, monospace; font-size: .85rem; }
 form.row label { margin: 0; white-space: nowrap; }
 form.row input[type=time] { width: auto; }
 button.secondary-plain { background: none; color: var(--accent); border: 1px solid var(--line); }
+a.button { display: inline-block; padding: .6rem 1.2rem; border-radius: 6px; background: var(--accent); color: var(--accent-fg); text-decoration: none; }
+fieldset.choices { border: 0; padding: 0; margin: 1rem 0 0; }
+fieldset.choices label { display: flex; gap: .6rem; align-items: baseline; font-weight: 400; padding: .75rem; border: 1px solid var(--line); border-radius: 6px; margin: 0 0 .6rem; cursor: pointer; }
+fieldset.choices input { width: auto; flex: none; }

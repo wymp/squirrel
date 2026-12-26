@@ -80,6 +80,10 @@ func (s *Server) addSource(w http.ResponseWriter, r *http.Request) {
 var errNotTarget = fmt.Errorf("not a backup target")
 
 func (s *Server) renderBackupsError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if wizardNext(r) != "" {
+		s.renderSetup(w, r, status, wizardStep(r), msg, nil)
+		return
+	}
 	doc := s.Config.Get()
 	rows, st := s.targetRows(doc)
 	d := pageData{Title: "Backups", Nav: "backups", Doc: doc, Sources: rows, Maint: st, Error: msg, Hub: doc.Capabilities.SyncHub}

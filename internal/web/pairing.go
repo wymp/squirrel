@@ -185,5 +185,9 @@ func (s *Server) pairWithHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("paired with a hub", "hub", acc.Hub, "source", id)
+	if next := wizardNext(r); next != "" {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/backups?paired="+id, http.StatusSeeOther)
 }

@@ -1,0 +1,59 @@
+{{define "content"}}
+<section class="card narrow">
+  <p class="hint">Setting up {{.Unit}}</p>
+  {{if eq .Step ""}}
+  <h1>Welcome</h1>
+  <p>This is <strong>{{.Unit}}</strong>, the name on your unit card. A few questions and it's ready: what it's for,
+  then how it's reached from outside your home.</p>
+  <p><a class="button" href="/setup?step=role">Start</a></p>
+
+  {{else if eq .Step "role"}}
+  <h1>What it's for</h1>
+  <form method="post" action="/setup/role">
+    <input type="hidden" name="revision" value="{{.Doc.Revision}}">
+    <fieldset class="choices">
+      <legend class="visually-hidden">What it's for</legend>
+      <label><input type="radio" name="role" value="both" required{{if and .Doc.Capabilities.SyncHub .Doc.Capabilities.BackupTarget}} checked{{end}}>
+        <span><strong>Both</strong>: your files sync here, and their backups live on its drive. Add a second unit somewhere
+        else later, for a copy away from home.</span></label>
+      <label><input type="radio" name="role" value="hub"{{if and .Doc.Capabilities.SyncHub (not .Doc.Capabilities.BackupTarget)}} checked{{end}}>
+        <span><strong>Sync hub</strong>: your devices sync files through it with Syncthing, and it backs them up to a
+        target somewhere else.</span></label>
+      <label><input type="radio" name="role" value="target"{{if and .Doc.Capabilities.BackupTarget (not .Doc.Capabilities.SyncHub)}} checked{{end}}>
+        <span><strong>Backup target</strong>: it keeps backups, from your hub or from any computer that runs restic. A good
+        fit for a relative's house.</span></label>
+    </fieldset>
+    <button type="submit">Next</button>
+  </form>
+
+  {{else if eq .Step "public"}}
+  <h1>Public address</h1>
+  <p class="hint">So your devices reach this unit away from home, with a trusted certificate. You can do this later
+  in Settings; without it, the unit works on your home network only, at <code>{{.Unit}}.local</code>.</p>
+  {{with .Caddy}}<p class="state{{if .Err}} bad{{end}}">Now: {{if .Err}}problem: {{.Err}}{{else}}{{.Message}}{{end}}</p>{{end}}
+  <p class="hint">On your router, forward a port (443, 8443, …) to this unit's port 443 first.</p>
+  {{template "publicform" .}}
+  <p><a href="/setup?step=done">Skip for now</a></p>
+
+  {{else if eq .Step "pair"}}
+  <h1>Your hub</h1>
+  <p class="hint">If you have a squirrel hub, pair with it so it backs up here: on the hub, open Backups → Pair a
+  target → Make a pairing code, then enter what it shows. {{if not .Doc.Public.URL}}The hub will reach this unit
+  through a connection this unit keeps open, so nothing needs forwarding here.{{end}}</p>
+  {{template "pairform" .}}
+  <p><a href="/setup?step=done">Skip</a>: computers can still back up here on your home network.</p>
+
+  {{else if eq .Step "done"}}
+  <h1>Summary</h1>
+  <dl>
+    <dt>Name</dt><dd>{{.Unit}}</dd>
+    <dt>For</dt><dd>{{if and .Doc.Capabilities.SyncHub .Doc.Capabilities.BackupTarget}}sync hub and backup target{{else if .Doc.Capabilities.SyncHub}}sync hub{{else if .Doc.Capabilities.BackupTarget}}backup target{{else}}<a href="/setup?step=role">not chosen yet</a>{{end}}</dd>
+    <dt>Public address</dt><dd>{{with .Doc.Public.URL}}{{.}}{{else}}none: home network only{{end}}</dd>
+    {{if .Doc.Capabilities.BackupTarget}}<dt>Hub</dt><dd>{{with .Doc.Target.Relay}}{{.Hub}}, relaying this unit{{else}}{{$hub := ""}}{{range .Doc.Target.Sources}}{{if eq .Kind "hub"}}{{$hub = .Name}}{{end}}{{end}}{{if $hub}}{{$hub}}{{else}}none{{end}}{{end}}</dd>{{end}}
+  </dl>
+  <form method="post" action="/setup/finish"><button type="submit">Finish</button></form>
+  <p class="hint">Next: {{if .Doc.Capabilities.SyncHub}}add your devices in Syncthing, and choose what to back up on
+  the Backups page{{else}}add computers on the Backups page{{end}}.</p>
+  {{end}}
+</section>
+{{end}}

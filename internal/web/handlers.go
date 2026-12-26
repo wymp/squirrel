@@ -152,6 +152,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		s.setSession(w, token)
 	}
 	s.Log.Info("admin password changed", "client", client, "first_run", firstRun)
+	if firstRun && !s.Config.Get().Unit.SetupComplete {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
 	s.render(w, r, "password", http.StatusOK, pageData{Title: "Admin password", Nav: "settings",
 		Notice: "Password saved. Other devices have been logged out."})
 }
@@ -179,6 +183,10 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderPublic(w http.ResponseWriter, r *http.Request, status int, errMsg, notice string, form *config.Public) {
+	if wizardNext(r) != "" {
+		s.renderSetup(w, r, status, wizardStep(r), errMsg, form)
+		return
+	}
 	doc := s.Config.Get()
 	token, _ := s.Secrets.Get(config.DuckDNSTokenSecret)
 	d := pageData{
@@ -258,6 +266,10 @@ func (s *Server) savePublic(w http.ResponseWriter, r *http.Request) {
 		s.renderPublic(w, r, http.StatusInternalServerError, "Couldn't save. Try again.", "", &form)
 	default:
 		s.Log.Info("public address changed", "name", form.Name)
+		if next := wizardNext(r); next != "" {
+			http.Redirect(w, r, next, http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/settings/public?saved="+saved, http.StatusSeeOther)
 	}
 }

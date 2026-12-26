@@ -177,13 +177,7 @@
   <p class="hint">On the hub, open Backups → Pair a target → Make a pairing code, then enter what it shows.
   {{if not .Doc.Public.URL}}This unit has no public address, so the hub will relay it: this unit keeps a connection open
   to the hub, and backups reach it through that.{{end}}</p>
-  <form method="post" action="/backups/pair">
-    <label for="haddr">The hub's address</label>
-    <input id="haddr" name="address" placeholder="home.duckdns.org:8443" required spellcheck="false" autocomplete="off">
-    <label for="hcode">The code</label>
-    <input id="hcode" name="code" placeholder="ABCD-EFGH-JKMN-PQRS" required spellcheck="false" autocomplete="off" maxlength="24">
-    <button type="submit">Pair</button>
-  </form>
+  {{template "pairform" .}}
 </section>
 {{end}}
 {{end}}

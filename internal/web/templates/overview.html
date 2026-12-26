@@ -1,5 +1,12 @@
 {{define "content"}}
 <h1>Overview</h1>
+{{if not .Doc.Unit.SetupComplete}}
+<section class="card">
+  <h2>Finish setting up</h2>
+  <p>Choose what this unit is for, and how it's reached from outside your home.</p>
+  <p><a class="button" href="/setup">Set up</a></p>
+</section>
+{{end}}
 {{if .Problems}}
 <section class="card bad">
   <h2>Problems</h2>

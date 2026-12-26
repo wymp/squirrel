@@ -1,0 +1,124 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/wymp/squirrel/internal/config"
+)
+
+// The setup wizard (task 0016): after the first login and the admin password, it walks the owner through what the
+// unit is for, its public address (a hub) or its hub (a target), and a summary. Each step writes only the
+// configuration document, through the same forms the settings pages use; finishing sets unit.setup_complete.
+
+var setupSteps = map[string]string{
+	"":       "Welcome",
+	"role":   "What it's for",
+	"public": "Public address",
+	"pair":   "Your hub",
+	"done":   "Summary",
+}
+
+func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
+	step := r.URL.Query().Get("step")
+	if _, ok := setupSteps[step]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.renderSetup(w, r, http.StatusOK, step, "", nil)
+}
+
+func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, status int, step, errMsg string, form *config.Public) {
+	doc := s.Config.Get()
+	token, _ := s.Secrets.Get(config.DuckDNSTokenSecret)
+	d := pageData{
+		Title: "Set up · " + setupSteps[step], Nav: "setup", Doc: doc, Public: doc.Public, HasToken: token != "",
+		Error: errMsg, Step: step, Next: "/setup?step=done",
+	}
+	if form != nil {
+		d.Public = *form
+	}
+	if results, _ := s.Results(); results != nil {
+		if res, ok := results["caddy"]; ok {
+			d.Caddy = &res
+		}
+	}
+	s.render(w, r, "setup", status, d)
+}
+
+// setupRole sets the capabilities (S01) and goes on to the step they need.
+func (s *Server) setupRole(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	rev, err := strconv.ParseInt(r.PostFormValue("revision"), 10, 64)
+	role := r.PostFormValue("role")
+	if err != nil || (role != "hub" && role != "target" && role != "both") {
+		s.renderSetup(w, r, http.StatusBadRequest, "role", "Choose what this unit is for.", nil)
+		return
+	}
+	_, err = s.Config.Update(rev, func(d *config.Document) error {
+		d.Capabilities.SyncHub = role != "target"
+		d.Capabilities.BackupTarget = role != "hub"
+		return nil
+	})
+	switch {
+	case errors.Is(err, config.ErrStale):
+		s.renderSetup(w, r, http.StatusConflict, "role", "The settings changed in another window. Here they are now; try again.", nil)
+		return
+	case err != nil:
+		s.Log.Error("setup: capabilities", "err", err)
+		s.renderSetup(w, r, http.StatusInternalServerError, "role", "Couldn't save. Try again.", nil)
+		return
+	}
+	s.Log.Info("setup: capabilities", "role", role)
+	next := "/setup?step=public"
+	if role == "target" {
+		next = "/setup?step=pair"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// setupFinish ends setup mode.
+func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
+	_, err := s.Config.Update(s.Config.Get().Revision, func(d *config.Document) error {
+		if !d.Capabilities.SyncHub && !d.Capabilities.BackupTarget {
+			return errNoRole
+		}
+		d.Unit.SetupComplete = true
+		return nil
+	})
+	switch {
+	case errors.Is(err, errNoRole):
+		s.renderSetup(w, r, http.StatusBadRequest, "role", "Choose what this unit is for first.", nil)
+		return
+	case err != nil:
+		s.Log.Error("setup: finishing", "err", err)
+		s.renderSetup(w, r, http.StatusInternalServerError, "done", "Couldn't save. Try again.", nil)
+		return
+	}
+	s.Log.Info("setup complete")
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+var errNoRole = errors.New("no capability chosen")
+
+// wizardNext is where a shared form goes after saving when the wizard sent it: only a wizard step, so the field can't
+// redirect anywhere else.
+func wizardNext(r *http.Request) string {
+	next := r.PostFormValue("next")
+	if step, ok := strings.CutPrefix(next, "/setup?step="); ok {
+		if _, known := setupSteps[step]; known {
+			return next
+		}
+	}
+	return ""
+}
+
+// wizardStep is the step a shared form's errors go back to.
+func wizardStep(r *http.Request) string {
+	if r.URL.Path == "/backups/pair" {
+		return "pair"
+	}
+	return "public"
+}

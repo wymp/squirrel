@@ -1,0 +1,33 @@
+{{/* Forms shared by the settings pages and the setup wizard. */}}
+{{define "publicform"}}
+  <form method="post" action="/settings/public">
+    <input type="hidden" name="revision" value="{{.Doc.Revision}}">
+    {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
+    <label for="duckdns">DuckDNS name</label>
+    <div class="suffixed"><input id="duckdns" name="duckdns" value="{{.Public.DuckDNS}}" autocomplete="off" autocapitalize="none" spellcheck="false" required><span>.duckdns.org</span></div>
+    <p class="hint">Free at <a href="https://www.duckdns.org/" rel="noreferrer">duckdns.org</a>. It follows your home's
+    internet address, and proves to Let's Encrypt that the name is yours.</p>
+    <label for="token">DuckDNS token</label>
+    <input id="token" name="token" type="password" autocomplete="off" {{if .HasToken}}placeholder="Saved; leave empty to keep it"{{else}}required{{end}}>
+    <label for="name">Your own domain <span class="optional">(optional)</span></label>
+    <input id="name" name="name" value="{{if .Public.Custom}}{{.Public.Name}}{{end}}" placeholder="files.example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <p class="hint">At your domain's DNS provider, point two CNAME records at your DuckDNS name: the domain itself
+    (<code>files.example.com</code>) and <code>_acme-challenge.files.example.com</code>.</p>
+    <label for="port">Outside port <span class="optional">(if not 443)</span></label>
+    <input id="port" name="port" inputmode="numeric" pattern="[0-9]*" value="{{if .Public.Port}}{{.Public.Port}}{{end}}" placeholder="443">
+    <p class="hint">The port your router forwards to this unit, so the addresses squirrel gives out include it.</p>
+    <button type="submit">Save</button>
+    {{if .Doc.Public.Name}}<button type="submit" name="action" value="remove" class="secondary" formnovalidate>Turn off</button>{{end}}
+  </form>
+{{end}}
+
+{{define "pairform"}}
+  <form method="post" action="/backups/pair">
+    {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
+    <label for="haddr">The hub's address</label>
+    <input id="haddr" name="address" placeholder="home.duckdns.org:8443" required spellcheck="false" autocomplete="off">
+    <label for="hcode">The code</label>
+    <input id="hcode" name="code" placeholder="ABCD-EFGH-JKMN-PQRS" required spellcheck="false" autocomplete="off" maxlength="24">
+    <button type="submit">Pair</button>
+  </form>
+{{end}}
