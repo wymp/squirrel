@@ -53,11 +53,7 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-1. **Shortening a set's retention (task 0042):** a hub's snapshots carry each set's policy, and the target applies the
-   newest, never pruning anything from the last 14 days. A taken-over hub could still send "keep 1 daily" and, after
-   14 days, the older history goes. Should a policy that keeps *less* than before wait for the owner's OK on the
-   target's dashboard (safer, one more click when the owner shortens a policy on purpose), or is the 14-day floor
-   enough (as built)?
+None.
 
-Answered 2026-12-25: S11, S13 and S25 accepted. The package Maintainer stays the issues URL (no email). 0026's
-own-domain test used a domain the author provided (details kept outside the repository); done.
+Answered 2026-12-26: shortening a set's retention needs no owner confirmation on the target; the 14-day floor is
+enough (task 0042, recorded in S04's history).

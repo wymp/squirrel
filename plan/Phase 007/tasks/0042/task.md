@@ -33,8 +33,8 @@ run on the same repository at once.
   the repository, not the source's kind: one with hub sets in it follows them (a hub added by pasting a target's
   settings is a "computer" on the target; the e2e caught that).
 - **The floor:** every policy also keeps everything from the last 14 days, so a source that's been taken over can't
-  get its history pruned at once by sending a tiny policy (it can still shorten history after 14 days; see the
-  outstanding question in RESUME).
+  get its history pruned at once by sending a tiny policy. It can still shorten history after 14 days; the author
+  decided (2026-12-26) that the floor is enough, with no confirmation step for shorter policies.
 - **Runs:** the manager starts a pass daily (Backups → Maintenance, default 04:30) and on **Run maintenance
   now**. Each repository gets `forget` per set (grouped by host and paths, filtered by the set's tag, so a policy
   change doesn't split a set's history), `prune` if anything went, and `check --read-data-subset n/12`, rotating, about

@@ -60,6 +60,8 @@ outside the backed-up hierarchy. The off-site "backup" was a live Syncthing mirr
 - 2026-12-25 (as built, task 0042): a hub sends each set's retention as a tag on its snapshots, not at pairing; the
   target applies the newest, and never prunes anything from the last 14 days whatever a source sends. Maintenance
   runs as its own user in rest-server's group, so the network-facing account never holds the passwords.
+- 2026-12-26: the author confirmed the floor is enough; a policy that keeps less takes effect without the owner's
+  confirmation on the target.
 
 ## S05: Backup sets, with derived ownership (Accepted; per-folder default proposed)
 
