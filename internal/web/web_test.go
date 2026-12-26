@@ -22,6 +22,7 @@ import (
 
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
@@ -393,6 +394,16 @@ func TestPublicAddress(t *testing.T) {
 	if w := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}); !strings.Contains(w.Body.String(), `value="files.example.com"`) ||
 		strings.Contains(w.Body.String(), token) {
 		t.Error("the page doesn't show the domain, or shows the token")
+	}
+	// The certificate Caddy serves for it (task 0026); one for an older name isn't shown.
+	cert := &caddy.CertState{Name: "files.example.com", Issuer: "R11", NotBefore: time.Now().Add(-80 * 24 * time.Hour), NotAfter: time.Now().Add(10 * 24 * time.Hour)}
+	tt.srv.Certificate = func() *caddy.CertState { return cert }
+	if b := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}).Body.String(); !strings.Contains(b, `<p class="state bad">Certificate: from R11, good until`) {
+		t.Error("the page doesn't show the certificate running out")
+	}
+	cert = &caddy.CertState{Name: "home.duckdns.org", Issuer: "R11"}
+	if b := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}).Body.String(); strings.Contains(b, "Certificate:") {
+		t.Error("the page shows another name's certificate")
 	}
 	// A stale form.
 	if w := tt.do(post("/settings/public", url.Values{"revision": {"0"}, "duckdns": {"home"}}, sess)); w.Code != http.StatusConflict {

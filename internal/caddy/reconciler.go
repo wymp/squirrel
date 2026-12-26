@@ -49,6 +49,8 @@ type Reconciler struct {
 	HTTPSPort int
 	HTTPPort  int
 	ACMECA    string
+	// Certs watches the public certificate (nil: not watched).
+	Certs *CertCheck
 }
 
 // Name implements reconcile.Reconciler.
@@ -131,6 +133,12 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 	}
 	if len(did) > 0 {
 		msg += "; " + strings.Join(did, ", ")
+	}
+	if r.Certs != nil {
+		if r.Certs.Addr == "" {
+			r.Certs.Addr = fmt.Sprintf("127.0.0.1:%d", site.HTTPSPort)
+		}
+		r.Certs.Check(ctx, site.PublicName)
 	}
 	return reconcile.Outcome{Changed: len(did) > 0, Message: msg}, nil
 }

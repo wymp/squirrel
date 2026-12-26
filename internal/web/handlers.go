@@ -241,6 +241,11 @@ func (s *Server) renderPublic(w http.ResponseWriter, r *http.Request, status int
 			d.Caddy = &res
 		}
 	}
+	if s.Certificate != nil {
+		if c := s.Certificate(); c != nil && c.Name == doc.Public.Name {
+			d.Cert, d.Now = c, time.Now()
+		}
+	}
 	s.render(w, r, "public", status, d)
 }
 

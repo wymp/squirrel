@@ -58,6 +58,11 @@ own-domain CNAME path.
 - **The unit's CA certificate** for the `.local` name: Caddy serves it at `/squirrel-ca.crt` (with 0039, whose
   restic clients need it), and the outside port is part of the public address, so the addresses squirrel gives out
   include it.
+- **Renewals watched** (`internal/caddy/cert.go`): each Caddy pass, at most hourly, the manager asks its own Caddy
+  for the certificate it serves for the public name and keeps its dates. An `https:certificate` alert fires once
+  less than a sixth of its lifetime is left (Caddy renews with a third left, so that's days of failed renewals,
+  whatever the lifetime), or when the name has had no certificate for a day. Settings → Public address shows the
+  issuer and expiry; `squirrel_https_certificate_expiry_timestamp_seconds` is the metric.
 - **Left:**
-  - alerts on failing renewals (with 0014's alerts); the CT-log note in the owner docs when they exist (it's in the
+  - the CT-log note in the owner docs when they exist (it's in the
     dashboard now); the setup wizard (0016) offers the same form;

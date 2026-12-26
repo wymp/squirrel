@@ -24,6 +24,7 @@ import (
 
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/metrics"
@@ -113,6 +114,8 @@ type Server struct {
 	// hub's targets last told it (task 0043). Either may be nil.
 	SpaceHandler http.Handler
 	TargetSpace  func(id string) (target.Watched, bool)
+	// Certificate is the public certificate as last checked (task 0026); nil without one.
+	Certificate func() *caddy.CertState
 	// Restore browses the hub's backups and gets files back from them (task 0037); nil on units without backups.
 	Restore *restore.Manager
 }
@@ -448,6 +451,7 @@ type pageData struct {
 	Overview     *overviewData
 	Pairing      *devicesData
 	HubTarget    *hubTarget
+	Cert         *caddy.CertState
 	// Storage.
 	Pool       *storage.Status
 	Drives     []storage.Drive

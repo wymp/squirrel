@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/reconcile"
@@ -172,5 +173,36 @@ func TestTargetSpaceAlert(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got["target-space:gma"], "nearly full: Grandma's: 95% of its data volume") ||
 		!strings.Contains(got["target-space:bro"], "full soon: Brother's: at the rate it has grown lately (2.0 GiB a day), it fills in about 10 days") {
 		t.Errorf("%v", got)
+	}
+}
+
+func TestCertificateAlert(t *testing.T) {
+	doc := config.Default("squirrel-0a1b2c3d")
+	now := time.Now()
+	var cert *caddy.CertState
+	s := Sources{Config: func() *config.Document { return doc }, Certificate: func() *caddy.CertState { return cert }}
+	alert := func() string {
+		for _, a := range s.Current(context.Background()) {
+			if a.Key == "https:certificate" {
+				return a.Title + ": " + a.Message
+			}
+		}
+		return ""
+	}
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		cert *caddy.CertState
+		want string
+	}{
+		{nil, ""},
+		{&caddy.CertState{Name: "hub.example.org", NotBefore: now.Add(-60 * day), NotAfter: now.Add(30 * day)}, ""},
+		{&caddy.CertState{Name: "hub.example.org", NotBefore: now.Add(-80 * day), NotAfter: now.Add(10 * day)}, "isn't renewing: The certificate for hub.example.org runs out on"},
+		{&caddy.CertState{Name: "hub.example.org", Err: "no certificate for hub.example.org yet", FailingSince: now.Add(-2 * time.Hour)}, ""},
+		{&caddy.CertState{Name: "hub.example.org", Err: "no certificate for hub.example.org yet", FailingSince: now.Add(-50 * time.Hour)}, "No HTTPS certificate: The unit hasn't had a certificate for hub.example.org for 2 days"},
+	} {
+		cert = c.cert
+		if got := alert(); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c.cert, got)
+		}
 	}
 }

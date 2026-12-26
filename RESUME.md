@@ -18,15 +18,14 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
    memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
-3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
-   name.
-4. **No hardware needed, for the migration milestone:** 0047's unit-key rotation waits on question 4 below, and 0013
+3. **No hardware needed, for the migration milestone:** 0047's unit-key rotation waits on question 4 below, and 0013
    (hardening) on questions 1 and 2. Otherwise the no-hardware work for the milestone is built; what's left is the
    first release and hardware. Each privileged step adds a helper operation (0012).
-5. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
+4. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
    **Add a device** alone (0030); a hub with real targets, their settings and space (0043); relaying (0041) behind a
    real router, with the Pi 3's throughput through the tunnel; the wizard's network step (0016, with 0015); a real
-   drive prepared and restarted (0020), SMART health (0024), and the cipher benchmark (0023).
+   drive prepared and restarted (0020), SMART health (0024), the cipher benchmark (0023), and a certificate renewal
+   seen live (0026).
 
 ## Notes
 

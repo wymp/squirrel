@@ -3,8 +3,11 @@
 <section class="card narrow">
   <h1>Public address</h1>
   <p class="hint">Reach this unit from anywhere, with a trusted certificate. Without one, it's reachable on your home
-  network only, at <code>{{.Unit}}.local</code>.</p>
+  network only, at <code>{{.Unit}}.local</code>, with a certificate the unit makes itself: to stop browsers warning
+  about it, add <a href="/squirrel-ca.crt" download="{{.Unit}}-ca.crt">the unit's certificate authority</a> to your
+  devices' trusted certificates.</p>
   {{with .Caddy}}<p class="state{{if .Err}} bad{{end}}">Now: {{if .Err}}problem: {{.Err}}{{else}}{{.Message}}{{end}}</p>{{end}}
+  {{with .Cert}}<p class="state{{if .Overdue $.Now}} bad{{end}}">Certificate: {{if .Err}}none yet ({{.Err}}){{else}}from {{.Issuer}}, good until {{date .NotAfter}}; renewed automatically{{end}}.</p>{{end}}
   {{template "publicform" .}}
 </section>
 <section class="card narrow">

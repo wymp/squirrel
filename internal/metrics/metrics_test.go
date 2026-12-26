@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
@@ -59,6 +60,9 @@ func TestWrite(t *testing.T) {
 		Alerts: func(context.Context) []notify.Alert {
 			return []notify.Alert{{Key: "backup:docs:gma"}, {Key: "backup:pics:gma"}, {Key: "storage"}}
 		},
+		Certificate: func() *caddy.CertState {
+			return &caddy.CertState{Name: "hub.example.org", NotAfter: time.Unix(1830000000, 0)}
+		},
 		Usage: func() *usage.Estimate {
 			return &usage.Estimate{HasRate: true, Rate: 2e9, Full: t0.Add(250 * 24 * time.Hour)}
 		},
@@ -82,6 +86,7 @@ func TestWrite(t *testing.T) {
 		`squirrel_storage_free_bytes 5e+11`,
 		"squirrel_storage_growth_bytes_per_day 2e+09",
 		"squirrel_storage_full_timestamp_seconds 1.8198522e+09",
+		"squirrel_https_certificate_expiry_timestamp_seconds 1.83e+09",
 		`squirrel_storage_drive_present{drive="Disk \"A\"",uuid="u1"} 1`,
 		`squirrel_storage_drive_present{drive="B",uuid="u2"} 0`,
 		`squirrel_storage_mirror{degraded="false"} 1`,

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
@@ -38,6 +39,7 @@ type Sources struct {
 	TargetStatus func() map[string]target.SourceStatus
 	Maintenance  func() (*maintain.State, error)
 	Alerts       func(ctx context.Context) []notify.Alert
+	Certificate  func() *caddy.CertState
 	// The system's files; tests point them elsewhere.
 	ProcDir     string // /proc
 	ThermalFile string // /sys/class/thermal/thermal_zone0/temp
@@ -91,6 +93,12 @@ func (s Sources) Write(ctx context.Context, out io.Writer) error {
 				w.family("squirrel_storage_full_timestamp_seconds", "gauge", "Roughly when the data volume fills at that rate.")
 				w.sample("squirrel_storage_full_timestamp_seconds", float64(e.Full.Unix()))
 			}
+		}
+	}
+	if s.Certificate != nil {
+		if c := s.Certificate(); c != nil && !c.NotAfter.IsZero() {
+			w.family("squirrel_https_certificate_expiry_timestamp_seconds", "gauge", "When the public HTTPS certificate runs out.")
+			w.sample("squirrel_https_certificate_expiry_timestamp_seconds", float64(c.NotAfter.Unix()))
 		}
 	}
 	if s.Updates != nil {

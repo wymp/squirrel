@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wymp/squirrel/internal/backup"
+	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
@@ -29,6 +30,9 @@ const (
 	Stale = 3 * 24 * time.Hour
 	// Grace for conditions that come and go: a reconciler failing, the target failing to reach a repository.
 	Grace = time.Hour
+	// CertFailing is how long the public name can go without a certificate before it's a problem: getting the first
+	// one takes seconds, and DNS changes an hour or two.
+	CertFailing = 24 * time.Hour
 	// FullPercent and FullDays: the data volume is nearly full, or fills within this many days.
 	FullPercent = 90
 	FullDays    = 30
@@ -49,6 +53,8 @@ type Sources struct {
 	Usage        func() *usage.Estimate
 	// TargetSpace is what each of a hub's targets last said about its space.
 	TargetSpace func(id string) (target.Watched, bool)
+	// Certificate is the public HTTPS certificate as last checked; nil without a public name.
+	Certificate func() *caddy.CertState
 	Now         func() time.Time
 }
 
@@ -204,6 +210,22 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 				add(notify.Alert{Key: "target-space:" + d.ID, Title: "A backup target will be full soon", Message: fmt.Sprintf(
 					"%s: at the rate it has grown lately (%s a day), it fills in about %s, around %s. Add a drive to it soon.",
 					d.Name, usage.Human(int64(e.Rate)), usage.Days(e.DaysLeft()), e.Full.Local().Format("2 January")), Grace: Grace})
+			}
+		}
+	}
+
+	// The public HTTPS certificate (task 0026): renewals failing, or never got one.
+	if s.Certificate != nil {
+		if c := s.Certificate(); c != nil {
+			check := "Check the DuckDNS token, and for your own domain its two CNAMEs (Settings → Public address)."
+			switch {
+			case c.Overdue(now):
+				add(notify.Alert{Key: "https:certificate", Title: "The HTTPS certificate isn't renewing", Message: fmt.Sprintf(
+					"The certificate for %s runs out on %s, and renewing it keeps failing. When it runs out, browsers and devices stop trusting the unit. %s",
+					c.Name, c.NotAfter.Local().Format("2 January"), check)})
+			case c.Err != "" && !c.FailingSince.IsZero() && now.Sub(c.FailingSince) > CertFailing:
+				add(notify.Alert{Key: "https:certificate", Title: "No HTTPS certificate", Message: fmt.Sprintf(
+					"The unit hasn't had a certificate for %s for %s (%s). %s", c.Name, ago(now.Sub(c.FailingSince)), c.Err, check)})
 			}
 		}
 	}

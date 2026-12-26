@@ -187,6 +187,7 @@ func main() {
 			log.Error("the relay front", "err", err)
 		}
 	}()
+	certs := &caddy.CertCheck{}
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
 		Config:       store.Get,
@@ -199,6 +200,7 @@ func main() {
 		Updates:      updatesRec.Status,
 		Usage:        usageRec.Latest,
 		TargetSpace:  targetSpace.Get,
+		Certificate:  certs.State,
 	}}
 	unitMetrics := metrics.Sources{
 		Usage:        usageRec.Latest,
@@ -211,6 +213,7 @@ func main() {
 		TargetStatus: targetRec.Status,
 		Maintenance:  maintenance.State,
 		Alerts:       alertsRec.Sources.Current,
+		Certificate:  certs.State,
 	}
 	runner = reconcile.NewRunner(*interval,
 		// First: whether the volume the others use is up.
@@ -234,6 +237,7 @@ func main() {
 			Services: services,
 			File:     *caddyfile,
 			Validate: caddy.ExecValidator(*caddyBinary),
+			Certs:    certs,
 		},
 		updatesRec,
 		usageRec,
@@ -289,6 +293,7 @@ func main() {
 		Metrics:         unitMetrics.Write,
 		Usage:           usageRec.Latest,
 		SpaceHandler:    spaceHandler,
+		Certificate:     certs.State,
 		TargetSpace:     targetSpace.Get,
 		FactoryReset:    system.FactoryReset,
 		Health:          func() metrics.Health { return metrics.ReadHealth("", "") },
