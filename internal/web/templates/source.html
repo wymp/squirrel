@@ -1,0 +1,33 @@
+{{define "content"}}
+<p><a href="/backups">← Backups</a></p>
+<h1>{{.Source.Name}}</h1>
+{{if .Source.Revoked}}
+<section class="card"><p>Revoked: it can't connect any more. Its backups are kept on this unit.</p></section>
+{{else}}
+<section class="card">
+  <h2>Connect it</h2>
+  <ol>
+    <li>Install restic on the computer.</li>
+    {{if not .Conn.PublicURL}}<li>Save this unit's CA certificate as
+    <code>~/.config/squirrel/{{.Unit}}-ca.crt</code>: <a href="/squirrel-ca.crt" download="{{.Unit}}-ca.crt">download it</a>.</li>{{end}}
+    <li>Save the settings as <code>~/.config/squirrel/squirrel-{{.Source.ID}}.env</code>:
+    <a href="/backups/sources/{{.Source.ID}}?download=env">download them</a>. Keep the file private.</li>
+    <li>Try it: <code>set -a; . ~/.config/squirrel/squirrel-{{.Source.ID}}.env; set +a; restic snapshots</code></li>
+  </ol>
+  <details>
+    <summary>Show the settings</summary>
+    <pre>{{.Conn.EnvFile}}</pre>
+  </details>
+</section>
+<section class="card">
+  <h2>Back up every day</h2>
+  <p class="hint">On Linux, a systemd timer (on macOS or Windows, see restic's documentation for a scheduled task):</p>
+  <pre>{{.Conn.Timer}}</pre>
+</section>
+<section class="card">
+  <h2>Keep the repository password safe</h2>
+  <p>Your backups can't be read without it. This unit keeps a copy, but keep the settings file somewhere safe as
+  well (a password manager is good): if this unit is ever lost, it's what opens your backups.</p>
+</section>
+{{end}}
+{{end}}

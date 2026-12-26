@@ -23,6 +23,9 @@ func TestRender(t *testing.T) {
 	duck.PublicName, duck.DuckDNS, duck.DuckDNSToken = "home.duckdns.org", "home", "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab"
 	own := duck
 	own.PublicName = "files.example.com"
+	own.Target = true
+	target := base()
+	target.Target = true
 
 	for _, tc := range []struct {
 		name      string
@@ -30,8 +33,11 @@ func TestRender(t *testing.T) {
 		want, not []string
 	}{
 		{"LAN only, not a hub", lan,
-			[]string{"admin off", "squirrel-0a1b2c3d.local {", "tls internal", "reverse_proxy 127.0.0.1:8080"},
-			[]string{"syncthing", "dynamic_dns", "duckdns"}},
+			[]string{"admin off", "squirrel-0a1b2c3d.local {", "tls internal", "reverse_proxy 127.0.0.1:8080", "handle /squirrel-ca.crt {"},
+			[]string{"syncthing", "dynamic_dns", "duckdns", "/restic/"}},
+		{"target", target,
+			[]string{"handle_path /restic/* {", "reverse_proxy 127.0.0.1:8085"},
+			[]string{"syncthing"}},
 		{"hub", hub,
 			[]string{"forward_auth 127.0.0.1:8080", "uri /auth/check", "header_up X-API-Key stkey_0123456789abcdef", "handle_path /syncthing/* {"},
 			[]string{"dynamic_dns"}},
@@ -89,6 +95,7 @@ func TestValidateWithCaddy(t *testing.T) {
 	s := base()
 	s.SyncthingAPIKey = "stkey_0123456789abcdef"
 	s.PublicName, s.DuckDNS, s.DuckDNSToken = "files.example.com", "home", "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab"
+	s.Target = true
 	for _, site := range []Site{base(), s} {
 		out, err := Render(site)
 		if err != nil {

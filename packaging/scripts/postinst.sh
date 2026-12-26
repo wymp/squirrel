@@ -7,9 +7,10 @@ elif ! getent passwd squirrel >/dev/null; then
   useradd --system --user-group --home-dir /var/lib/squirrel/manager --no-create-home --shell /usr/sbin/nologin squirrel
 fi
 if ! command -v systemd-sysusers >/dev/null 2>&1; then
-  for u in syncthing caddy; do
-    getent passwd "squirrel-$u" >/dev/null ||
-      useradd --system --user-group --home-dir "/var/lib/squirrel/$u" --no-create-home --shell /usr/sbin/nologin "squirrel-$u"
+  for pair in syncthing:syncthing caddy:caddy restic:restic-auth; do # user:home
+    u="squirrel-${pair%%:*}"
+    getent passwd "$u" >/dev/null ||
+      useradd --system --user-group --home-dir "/var/lib/squirrel/${pair#*:}" --no-create-home --shell /usr/sbin/nologin "$u"
   done
 fi
 if command -v systemd-tmpfiles >/dev/null 2>&1; then
@@ -21,6 +22,7 @@ else
   install -d -m 0700 -o squirrel -g squirrel /var/lib/squirrel/manager
   install -d -m 0700 -o squirrel-caddy -g squirrel-caddy /var/lib/squirrel/caddy
   install -d -m 2750 -o squirrel -g squirrel-caddy /var/lib/squirrel/caddy-config
+  install -d -m 2750 -o squirrel -g squirrel-restic /var/lib/squirrel/restic-auth
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
@@ -28,7 +30,7 @@ if [ -d /run/systemd/system ]; then
   # On upgrades, restart what's running so the new version and unit files take effect (first boot is a one-shot; it
   # runs once per boot). The manager turns Syncthing and Caddy on and off; this only restarts them if they're running.
   if [ "$1" = "configure" ] && [ -n "$2" ]; then
-    systemctl try-restart squirrel-helper.service squirrel-manager.service squirrel-caddy.service squirrel-syncthing.service || true
+    systemctl try-restart squirrel-helper.service squirrel-manager.service squirrel-caddy.service squirrel-syncthing.service squirrel-rest-server.service || true
   else
     systemctl start squirrel-firstboot.service squirrel-helper.socket squirrel-manager.service || true
   fi

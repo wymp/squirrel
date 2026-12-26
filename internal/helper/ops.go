@@ -80,6 +80,11 @@ func Ops(env *Env) []Op {
 			_, err := env.Run.Run(ctx, Systemctl, "restart", "--", a.Unit)
 			return nil, err
 		}),
+		// Reload (for example rest-server rereading its accounts); "reload-or-restart" would hide a unit that can't.
+		Define("service.reload", true, func(ctx context.Context, a *ServiceArgs) (any, error) {
+			_, err := env.Run.Run(ctx, Systemctl, "reload", "--", a.Unit)
+			return nil, err
+		}),
 		Define("system.reboot-required", false, func(context.Context, *NoArgs) (any, error) {
 			return rebootRequired(env.RunDir)
 		}),

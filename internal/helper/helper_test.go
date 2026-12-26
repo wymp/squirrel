@@ -202,6 +202,9 @@ func TestServiceOps(t *testing.T) {
 	if err := call(t, h, "service.disable", ServiceArgs{Unit: "squirrel-syncthing.service"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := call(t, h, "service.reload", ServiceArgs{Unit: "squirrel-rest-server.service"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	want := [][]string{
 		{Systemctl, "restart", "--", "squirrel-syncthing.service"},
 		{Systemctl, "restart", "--", "squirrel-restic-check@home.service"},
@@ -209,6 +212,7 @@ func TestServiceOps(t *testing.T) {
 		{Systemctl, "is-enabled", "--", "squirrel-caddy.service"},
 		{Systemctl, "enable", "--now", "--", "squirrel-syncthing.service"},
 		{Systemctl, "disable", "--now", "--", "squirrel-syncthing.service"},
+		{Systemctl, "reload", "--", "squirrel-rest-server.service"},
 	}
 	if !reflect.DeepEqual(h.runner.calls, want) {
 		t.Errorf("calls = %q\nwant    %q", h.runner.calls, want)

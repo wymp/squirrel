@@ -1,6 +1,6 @@
 # 0026 - Public HTTPS and dynamic DNS
 
-**Status:** In progress (Caddy fronts the dashboard on the LAN name and the public name, verified live, set from the dashboard; renewal alerts and the `.local` CA download are left)  
+**Status:** In progress (Caddy fronts the dashboard on the LAN name and the public name, verified live, set from the dashboard; renewal alerts are left)  
 **Phase:** Phase 005 - Hub  
 **Depends on:** [0006 - Spike: public HTTPS on any port](<../../../Phase 001/tasks/0006/task.md>), [0011 - Configuration document and reconciler framework](<../../../Phase 002/tasks/0011/task.md>)
 
@@ -55,7 +55,9 @@ own-domain CNAME path.
   Input is normalised (case, a pasted `.duckdns.org`, a trailing dot) and checked with owner-facing messages
   (`config.Public.Check`, shared with the document's validation). "Turn off" returns to LAN only and forgets the
   token.
+- **The unit's CA certificate** for the `.local` name: Caddy serves it at `/squirrel-ca.crt` (with 0039, whose
+  restic clients need it), and the outside port is part of the public address, so the addresses squirrel gives out
+  include it.
 - **Left:**
   - alerts on failing renewals (with 0014's alerts); the CT-log note in the owner docs when they exist (it's in the
     dashboard now); the setup wizard (0016) offers the same form;
-  - a way for the owner to trust the unit's own CA for the `.local` name (download its root certificate).

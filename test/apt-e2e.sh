@@ -46,8 +46,11 @@ for v in 0.1.0 0.2.0; do
 done
 scripts/package-tool syncthing amd64 >/dev/null
 scripts/package-tool caddy amd64 >/dev/null
+scripts/package-tool restic amd64 >/dev/null
+scripts/package-tool rest-server amd64 >/dev/null
 for v in 1 2; do
-  cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel-caddy_*_amd64.deb "dist/squirrel_0.$v.0_amd64.deb" "$tmp/v$v/"
+  cp dist/squirrel-archive-keyring_*.deb dist/squirrel-syncthing_*_amd64.deb dist/squirrel-caddy_*_amd64.deb dist/squirrel-restic_*_amd64.deb \
+    dist/squirrel-rest-server_*_amd64.deb "dist/squirrel_0.$v.0_amd64.deb" "$tmp/v$v/"
 done
 publish() { # DEBDIR
   SIGNING_KEY="$fpr" scripts/apt-repo "$tmp/site/apt" stable="$1" >/dev/null
@@ -128,6 +131,34 @@ grep -qF "$device" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp
 grep -q "^401" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://$id.local/syncthing/rest/system/status")" \
   || fail "Syncthing's API answered a request without the session"
 echo "ok: $id.local serves the dashboard over HTTPS; Syncthing's GUI and API need the dashboard's login"
+
+step "a backup target: a computer added in the dashboard backs up with plain restic, append-only"
+in_unit 'systemctl stop squirrel-manager &&
+  sed -i "s/\"backup_target\": false/\"backup_target\": true/" /var/lib/squirrel/manager/config.json &&
+  systemctl start squirrel-manager'
+for _ in $(seq 30); do grep -q '"Message":"serving 0 sources' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+grep -qx active <<<"$(out 'systemctl is-active squirrel-rest-server')" || { out 'journalctl -u squirrel-rest-server -n 20'; fail "rest-server isn't running"; }
+src="$(via "-d name=e2e+laptop https://$id.local/backups/sources" | sed -n 's|^303 .*/backups/sources/||p')"
+[ -n "$src" ] || fail "couldn't add a computer"
+for _ in $(seq 30); do grep -q '"Message":"serving 1 source' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+in_unit "grep -q ' $id.local' /etc/hosts || echo '127.0.0.1 $id.local' >> /etc/hosts"
+# The page's instructions, as an owner would follow them.
+in_unit "mkdir -p /root/.config/squirrel &&
+  curl -sfk -o /root/.config/squirrel/$id-ca.crt https://$id.local/squirrel-ca.crt &&
+  curl -sfk -b /tmp/jar -o /root/.config/squirrel/squirrel-$src.env 'https://$id.local/backups/sources/$src?download=env'" \
+  || fail "couldn't download the CA certificate or the settings"
+restic_as_client() { in_unit "set -a; . /root/.config/squirrel/squirrel-$src.env; set +a; /usr/libexec/squirrel/restic $1"; }
+for f in /etc/hostname /etc/hostname; do # twice: forget would have one to delete
+  restic_as_client "backup --quiet $f" >/dev/null || fail "the computer couldn't back up through Caddy"
+done
+grep -q '"snapshots_count":2' <<<"$(restic_as_client 'stats --json --mode raw-data' 2>/dev/null)" || fail "the snapshots aren't there"
+if restic_as_client 'forget --keep-last 1' >/dev/null 2>&1; then fail "a source deleted a snapshot"; fi
+grep -q '"snapshots_count":2' <<<"$(restic_as_client 'stats --json --mode raw-data' 2>/dev/null)" || fail "a snapshot was deleted"
+grep -q "Last backup" <<<"$(out "curl -sk --resolve $id.local:443:127.0.0.1 -b /tmp/jar https://$id.local/backups")" || fail "no Backups page"
+grep -q "^303" <<<"$(via "-X POST https://$id.local/backups/sources/$src/revoke")" || fail "couldn't revoke"
+sleep 3
+if restic_as_client 'snapshots' >/dev/null 2>&1; then fail "a revoked computer still connects"; fi
+echo "ok: a computer added in the dashboard backs up through Caddy, can't delete snapshots, and is locked out when revoked"
 
 step "unattended update to 0.2.0"
 publish "$tmp/v2"

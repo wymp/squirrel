@@ -12,6 +12,7 @@
   {{if .LoggedIn}}
   <nav>
     <a href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
+    {{if .Target}}<a href="/backups"{{if eq .Nav "backups"}} aria-current="page"{{end}}>Backups</a>{{end}}
     {{if .Hub}}<a href="/syncthing"{{if eq .Nav "syncthing"}} aria-current="page"{{end}}>Syncthing</a>{{end}}
     <a href="/settings/public"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
     <form method="post" action="/logout"><button type="submit" class="link">Log out</button></form>

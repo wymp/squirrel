@@ -50,7 +50,7 @@ jobs:
             dpkg --force-depends -i /dist/squirrel_*_amd64.deb &&
             getent passwd squirrel && test -d /var/lib/squirrel/identity &&
             mkdir -p /usr/libexec/squirrel &&
-            for t in syncthing caddy; do printf "#!/bin/sh\n" > /usr/libexec/squirrel/$t; chmod +x /usr/libexec/squirrel/$t; done &&
+            for t in syncthing caddy rest-server; do printf "#!/bin/sh\n" > /usr/libexec/squirrel/$t; chmod +x /usr/libexec/squirrel/$t; done &&
             systemd-analyze verify /usr/lib/systemd/system/squirrel-*.service'
       - name: package the bundled tools (verifies upstream signatures)
         run: make deb-tools ARCH=arm64

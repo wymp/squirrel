@@ -8,6 +8,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // SchemaVersion is the document schema this code reads and writes. Older documents are migrated on load.
@@ -32,6 +34,7 @@ type Document struct {
 	Capabilities Capabilities `json:"capabilities"`
 	Network      Network      `json:"network"`
 	Public       Public       `json:"public"`
+	Target       Target       `json:"target"`
 	Updates      Updates      `json:"updates"`
 }
 
@@ -43,6 +46,19 @@ type Public struct {
 	// DuckDNS is the DuckDNS subdomain (without .duckdns.org) that follows the home IP address and answers the
 	// certificate challenge. For an own domain, the owner points _acme-challenge.<name> at it with a CNAME.
 	DuckDNS string `json:"duckdns,omitempty"`
+	// Port is the outside port the owner's router forwards to the unit's 443; 0 means 443.
+	Port int `json:"port,omitempty"`
+}
+
+// URL returns the public address, like https://files.example.com:8443, or "" for LAN only.
+func (p Public) URL() string {
+	if p.Name == "" {
+		return ""
+	}
+	if p.Port == 0 || p.Port == 443 {
+		return "https://" + p.Name
+	}
+	return fmt.Sprintf("https://%s:%d", p.Name, p.Port)
 }
 
 // DuckDNSTokenSecret names the DuckDNS token in the manager's secrets.
@@ -57,7 +73,13 @@ func (p Public) Custom() bool { return p.Name != "" && p.Name != p.DuckDNSName()
 // Check explains, in the owner's terms, what's wrong with p. The zero Public (LAN only) is fine.
 func (p Public) Check() error {
 	if p.Name == "" && p.DuckDNS == "" {
+		if p.Port != 0 {
+			return errors.New("an outside port needs a public name")
+		}
 		return nil
+	}
+	if p.Port < 0 || p.Port > 65535 {
+		return fmt.Errorf("port %d: the outside port is a number from 1 to 65535", p.Port)
 	}
 	if !duckSub.MatchString(p.DuckDNS) {
 		return errors.New("the DuckDNS name is the part before .duckdns.org: lower-case letters, digits and dashes")
@@ -92,6 +114,106 @@ type Capabilities struct {
 	BackupTarget bool `json:"backup_target"`
 }
 
+// Target is the backup-target capability's state: the sources its owner has paired (S17, S18, S20). Each source has
+// a rest-server account and one repository, restic/<id>/ on the drive. Its secrets: SourceRESTSecret (the account's
+// password) and SourceRepoSecret (the repository's; the target holds it to prune, check and restore, S04).
+type Target struct {
+	Sources []Source `json:"sources,omitempty"`
+}
+
+// Source is a computer or hub that backs up to this target.
+type Source struct {
+	// ID is the rest-server account and the repository's directory name.
+	ID string `json:"id"`
+	// Name is the owner's label for it.
+	Name string `json:"name"`
+	// Kind is SourceClient (any computer running restic, S18) or SourceHub.
+	Kind    string    `json:"kind"`
+	Created time.Time `json:"created"`
+	// Revoked sources can no longer connect; their repositories are kept until the owner deletes them.
+	Revoked bool `json:"revoked,omitempty"`
+}
+
+// Source kinds.
+const (
+	SourceClient = "client"
+	SourceHub    = "hub"
+)
+
+// SourceRESTSecret and SourceRepoSecret name a source's secrets.
+func SourceRESTSecret(id string) string { return "target." + id + ".rest_password" }
+func SourceRepoSecret(id string) string { return "target." + id + ".repo_password" }
+
+// Source returns the source with id, or nil.
+func (t Target) Source(id string) *Source {
+	for i := range t.Sources {
+		if t.Sources[i].ID == id {
+			return &t.Sources[i]
+		}
+	}
+	return nil
+}
+
+// Active returns the sources that aren't revoked.
+func (t Target) Active() []Source {
+	var out []Source
+	for _, s := range t.Sources {
+		if !s.Revoked {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// NewSourceID makes an ID from the owner's label and a random suffix: readable in logs and on the drive, and never
+// reused.
+func NewSourceID(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r == '\'' || r == '’':
+			// "Sam's laptop" is sams-laptop, not sam-s-laptop.
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case b.Len() > 0 && !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 20 {
+			break
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		slug = "source"
+	}
+	suffix := make([]byte, 3)
+	if _, err := rand.Read(suffix); err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%s-%x", slug, suffix)
+}
+
+func (t Target) check() error {
+	seen := map[string]bool{}
+	for _, s := range t.Sources {
+		switch {
+		case !sourceID.MatchString(s.ID):
+			return fmt.Errorf("source ID %q", s.ID)
+		case seen[s.ID]:
+			return fmt.Errorf("source ID %q is used twice", s.ID)
+		case s.Kind != SourceClient && s.Kind != SourceHub:
+			return fmt.Errorf("source %s: kind %q", s.ID, s.Kind)
+		case strings.TrimSpace(s.Name) == "" || len(s.Name) > 64 || strings.ContainsFunc(s.Name, unicode.IsControl):
+			return fmt.Errorf("source %s: a name of 1 to 64 characters", s.ID)
+		}
+		seen[s.ID] = true
+	}
+	return nil
+}
+
 // Network is how the unit joins the owner's network.
 type Network struct {
 	// WiFiSSID is empty for Ethernet only. The Wi-Fi password is a secret ("network.wifi_password").
@@ -119,6 +241,8 @@ var (
 	hhmm     = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	hostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	duckSub  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	// A source's rest-server account and directory name.
+	sourceID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
 	// DuckDNS tokens are UUIDs.
 	duckToken = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
@@ -137,6 +261,9 @@ func (d *Document) Validate() error {
 	}
 	if err := d.Public.Check(); err != nil {
 		errs = append(errs, fmt.Errorf("public: %w", err))
+	}
+	if err := d.Target.check(); err != nil {
+		errs = append(errs, fmt.Errorf("target: %w", err))
 	}
 	if !hhmm.MatchString(d.Updates.RestartWindow) {
 		errs = append(errs, fmt.Errorf("updates.restart_window %q: want HH:MM", d.Updates.RestartWindow))

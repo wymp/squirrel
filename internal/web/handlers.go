@@ -214,6 +214,12 @@ func (s *Server) savePublic(w http.ResponseWriter, r *http.Request) {
 	} else {
 		duck := strings.TrimSuffix(clean(r.PostFormValue("duckdns")), ".duckdns.org")
 		form = config.Public{Name: clean(r.PostFormValue("name")), DuckDNS: duck}
+		if v := strings.TrimSpace(r.PostFormValue("port")); v != "" {
+			if form.Port, err = strconv.Atoi(v); err != nil || form.Port < 1 || form.Port > 65535 {
+				s.renderPublic(w, r, http.StatusBadRequest, "The outside port is a number from 1 to 65535.", "", &form)
+				return
+			}
+		}
 		token := clean(r.PostFormValue("token"))
 		existing, _ := s.Secrets.Get(config.DuckDNSTokenSecret)
 		if form.Name == "" && duck != "" {

@@ -23,9 +23,12 @@ depends:
   - squirrel-archive-keyring
   # Installs updates every day (S23); configured by /etc/apt/apt.conf.d/52squirrel.
   - unattended-upgrades
-  # The bundled tools (S23): Syncthing for a sync hub, Caddy in front of the dashboard.
+  # The bundled tools (S23): Syncthing for a sync hub, Caddy in front of the dashboard, restic for backups and
+  # rest-server for a backup target.
   - squirrel-syncthing
   - squirrel-caddy
+  - squirrel-restic
+  - squirrel-rest-server
 
 contents:
   - src: bin/linux-${ARCH}/squirrel-manager
@@ -42,6 +45,8 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-syncthing.service
   - src: packaging/systemd/squirrel-caddy.service
     dst: /usr/lib/systemd/system/squirrel-caddy.service
+  - src: packaging/systemd/squirrel-rest-server.service
+    dst: /usr/lib/systemd/system/squirrel-rest-server.service
   - src: packaging/systemd/squirrel-helper.socket
     dst: /usr/lib/systemd/system/squirrel-helper.socket
   - src: packaging/systemd/squirrel-helper.service

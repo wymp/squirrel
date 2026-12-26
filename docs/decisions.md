@@ -248,6 +248,10 @@ A target keeps one restic repository per source, at `restic/<source ID>/` on its
 source's sets so deduplication works across them. rest-server runs with `--append-only --private-repos`, so each
 source's account can reach only its own repository.
 
+**History:**
+- 2026-12-25: as built (task 0039): source IDs are the owner's label plus a random suffix (`sams-laptop-3f2a1b`),
+  never reused; a revoked source's account is removed at once and its repository kept.
+
 ## S21: AGPL-3.0-or-later (Accepted)
 
 Squirrel's own code is licensed under the GNU Affero General Public License, version 3 or later.

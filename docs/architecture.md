@@ -274,9 +274,14 @@ The backup model (S04–S07, S17, S18, S20):
   the client's repository and access, and shows a ready-to-use connection: repository URL, rest-server credentials and
   repository password, as an environment file, plus an example schedule (a systemd timer, cron line or Windows task).
   Revoking a client disables its access; its repository is kept until the owner deletes it.
-- **Storage:** `rest-server --append-only --private-repos` on the target's drive. Each source can reach only its own
-  repository (S20), and can add snapshots but not delete or rewrite them. Maintenance doesn't go through rest-server
-  (§8).
+- **Storage:** `rest-server --append-only --private-repos` on the target's drive, served by Caddy at `/restic/`.
+  Each source can reach only its own repository (S20), and can add snapshots but not delete or rewrite them.
+  Maintenance doesn't go through rest-server (§8).
+- **Accounts and repositories** (task 0039): the manager writes rest-server's accounts (a file in a directory that's
+  setgid to rest-server's group) and reloads it. It creates each source's repository through rest-server, with the
+  source's own account, so repository files belong to rest-server's user and the manager needs no access to the drive.
+  A computer added on the target gets a restic settings file (repository URL, account, repository password) and, for
+  the `.local` name, the unit's CA certificate, which Caddy serves at `/squirrel-ca.crt`.
 - **Connectivity** (S08): see §5. The tunnel is SSH over WebSocket through the hub's existing HTTPS port, built
   into squirrel: an SSH key per target from pairing, the hub's host key pinned by the target, revocation closes the
   session at once. Each target gets a hub-local listener that Caddy proxies at `/targets/<target ID>/`.

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -22,7 +23,9 @@ import (
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/restic"
 	"github.com/wymp/squirrel/internal/syncthing"
+	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/version"
 	"github.com/wymp/squirrel/internal/web"
 )
@@ -38,6 +41,8 @@ func main() {
 	syncthingEnv := flag.String("syncthing-env", "/var/lib/squirrel/manager/syncthing.env", "Syncthing's environment file (its API key), read by systemd")
 	caddyfile := flag.String("caddyfile", caddy.ConfigFile, "the Caddyfile Caddy reads")
 	caddyBinary := flag.String("caddy", caddy.Binary, "Caddy, to validate the Caddyfile before applying it")
+	resticAuth := flag.String("restic-auth", target.AuthFile, "rest-server's accounts, read by rest-server")
+	resticBinary := flag.String("restic", restic.Binary, "restic")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -61,6 +66,13 @@ func main() {
 	}
 	helperClient := &helper.Client{Socket: *helperSocket}
 	services := helper.Services{Client: helperClient}
+	targetRec := &target.Reconciler{
+		Config:   store.Get,
+		Secrets:  secrets,
+		Services: services,
+		AuthFile: *resticAuth,
+		Restic:   &restic.Runner{Binary: *resticBinary, CacheDir: filepath.Join(filepath.Dir(*configFile), "restic-cache")},
+	}
 	runner := reconcile.NewRunner(*interval,
 		&syncthing.Reconciler{
 			Config:   store.Get,
@@ -70,6 +82,7 @@ func main() {
 			URL:      "http://" + syncthing.GUIAddress,
 			SyncDir:  syncthing.SyncDir,
 		},
+		targetRec,
 		// After Syncthing's, whose API key it uses.
 		&caddy.Reconciler{
 			Config:   store.Get,
@@ -98,8 +111,9 @@ func main() {
 			err := helperClient.Call(ctx, "identity.check-setup-code", helper.SetupCodeArgs{Code: code}, &res)
 			return res.OK, err
 		},
-		Results: runner.Results,
-		Log:     log,
+		Results:      runner.Results,
+		TargetStatus: targetRec.Status,
+		Log:          log,
 	}
 	handler, err := dashboard.Handler()
 	if err != nil {

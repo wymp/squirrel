@@ -179,3 +179,68 @@ func TestPublicValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetSources(t *testing.T) {
+	id := NewSourceID("Kael's ThinkPad (work)!")
+	if !sourceID.MatchString(id) || !strings.HasPrefix(id, "kaels-thinkpad-work-") {
+		t.Errorf("id %q", id)
+	}
+	if id2 := NewSourceID("  "); !strings.HasPrefix(id2, "source-") || id2 == NewSourceID("  ") {
+		t.Errorf("blank name id %q", id2)
+	}
+	if id3 := NewSourceID(strings.Repeat("x", 100)); !sourceID.MatchString(id3) {
+		t.Errorf("long name id %q", id3)
+	}
+	ok := Source{ID: "laptop-0a1b2c", Name: "Laptop", Kind: SourceClient}
+	for _, tc := range []struct {
+		sources []Source
+		ok      bool
+	}{
+		{nil, true},
+		{[]Source{ok}, true},
+		{[]Source{ok, ok}, false},
+		{[]Source{{ID: "Laptop", Name: "x", Kind: SourceClient}}, false},
+		{[]Source{{ID: "../etc", Name: "x", Kind: SourceClient}}, false},
+		{[]Source{{ID: "laptop-1", Name: "x", Kind: "nas"}}, false},
+		{[]Source{{ID: "laptop-1", Name: "", Kind: SourceHub}}, false},
+		{[]Source{{ID: "laptop-1", Name: "a\nb", Kind: SourceHub}}, false},
+	} {
+		d := Default("squirrel-0a1b2c3d")
+		d.Target.Sources = tc.sources
+		if err := d.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc.sources, err)
+		}
+	}
+	tg := Target{Sources: []Source{ok, {ID: "old-000000", Name: "Old", Kind: SourceClient, Revoked: true}}}
+	if len(tg.Active()) != 1 || tg.Source("old-000000") == nil || tg.Source("nope") != nil {
+		t.Error("Active/Source")
+	}
+}
+
+func TestPublicURL(t *testing.T) {
+	for p, want := range map[Public]string{
+		{}: "", {Name: "h.duckdns.org", DuckDNS: "h"}: "https://h.duckdns.org",
+		{Name: "h.duckdns.org", DuckDNS: "h", Port: 443}:  "https://h.duckdns.org",
+		{Name: "h.duckdns.org", DuckDNS: "h", Port: 8443}: "https://h.duckdns.org:8443",
+	} {
+		if got := p.URL(); got != want {
+			t.Errorf("%+v: %q", p, got)
+		}
+	}
+	if (Public{Port: 8443}).Check() == nil || (Public{Name: "h.duckdns.org", DuckDNS: "h", Port: 70000}).Check() == nil {
+		t.Error("bad ports accepted")
+	}
+}
+
+func TestSourceSecretNamesAreStorable(t *testing.T) {
+	s, err := OpenSecrets(filepath.Join(t.TempDir(), "secrets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewSourceID("Sam's laptop")
+	for _, n := range []string{SourceRESTSecret(id), SourceRepoSecret(id), DuckDNSTokenSecret} {
+		if err := s.Set(n, "x"); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}

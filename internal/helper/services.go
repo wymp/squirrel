@@ -25,7 +25,12 @@ func (s Services) SetEnabled(ctx context.Context, unit string, enabled bool) err
 	return s.Client.Call(ctx, op, ServiceArgs{Unit: unit}, nil)
 }
 
-// Restart restarts unit.
+// Reload asks a service to reload its configuration.
+func (s Services) Reload(ctx context.Context, unit string) error {
+	return s.Client.Call(ctx, "service.reload", ServiceArgs{Unit: unit}, nil)
+}
+
+// Restart restarts a running service, or starts it.
 func (s Services) Restart(ctx context.Context, unit string) error {
 	return s.Client.Call(ctx, "service.restart", ServiceArgs{Unit: unit}, nil)
 }

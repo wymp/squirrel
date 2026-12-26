@@ -71,6 +71,7 @@ func (r *Reconciler) Site() Site {
 	if doc.Capabilities.SyncHub {
 		s.SyncthingAPIKey, _ = r.Secrets.Get(SyncthingKeySecret)
 	}
+	s.Target = doc.Capabilities.BackupTarget
 	return s
 }
 

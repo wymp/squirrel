@@ -33,6 +33,8 @@ const (
 	Manager    = "127.0.0.1:8080"
 	Syncthing  = "127.0.0.1:8384"
 	Unit       = "squirrel-caddy.service"
+	// RestServer is the backup target's rest-server (internal/target).
+	RestServer = "127.0.0.1:8085"
 )
 
 // Site is what the Caddyfile is rendered from. Every value is checked before it's written into the file.
@@ -42,10 +44,12 @@ type Site struct {
 	DuckDNS         string // the DuckDNS subdomain, required with a public name
 	DuckDNSToken    string
 	SyncthingAPIKey string // "" when the unit isn't a sync hub
-	Storage         string // where Caddy keeps certificates and its CA
-	HTTPSPort       int    // 443 on a unit
-	HTTPPort        int    // 80 on a unit (redirects to HTTPS)
-	ACMECA          string // "" for Let's Encrypt's production directory
+	// Target serves the backup target's repositories at /restic/ (rest-server authenticates each source).
+	Target    bool
+	Storage   string // where Caddy keeps certificates and its CA
+	HTTPSPort int    // 443 on a unit
+	HTTPPort  int    // 80 on a unit (redirects to HTTPS)
+	ACMECA    string // "" for Let's Encrypt's production directory
 }
 
 var (
@@ -142,6 +146,19 @@ var caddyfile = template.Must(template.New("Caddyfile").Parse(`# Written by squi
 		}
 	}
 {{- end}}
+{{- if .Target}}
+	# The backup target's repositories: rest-server checks each source's account and keeps it to its own (S20).
+	handle_path /restic/* {
+		reverse_proxy {{.RestServer}}
+	}
+{{- end}}
+	# The unit's own CA certificate, for computers that reach it by its .local name (restic's --cacert, browsers).
+	handle /squirrel-ca.crt {
+		root * {{.Storage}}/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/pkix-cert
+		file_server
+	}
 	handle {
 		reverse_proxy {{.Manager}}
 	}
@@ -176,8 +193,8 @@ func Render(s Site) ([]byte, error) {
 	var buf bytes.Buffer
 	data := struct {
 		Site
-		Manager, Syncthing string
-	}{s, Manager, Syncthing}
+		Manager, Syncthing, RestServer string
+	}{s, Manager, Syncthing, RestServer}
 	if err := caddyfile.Execute(&buf, data); err != nil {
 		return nil, err
 	}

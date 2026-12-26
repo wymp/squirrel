@@ -23,6 +23,7 @@ import (
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/target"
 	"github.com/wymp/squirrel/internal/version"
 )
 
@@ -59,6 +60,8 @@ type Server struct {
 	Log            *slog.Logger
 
 	pages map[string]*template.Template
+	// TargetStatus reports each backup source's state (the target reconciler); nil on units without one.
+	TargetStatus func() map[string]target.SourceStatus
 }
 
 // Handler returns the dashboard's routes.
@@ -79,6 +82,10 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /{$}", s.requireLogin(http.HandlerFunc(s.overview)))
 	mux.Handle("GET /syncthing", s.requireLogin(http.HandlerFunc(s.syncthingPage)))
+	mux.Handle("GET /backups", s.requireLogin(http.HandlerFunc(s.backupsPage)))
+	mux.Handle("POST /backups/sources", s.requireLogin(http.HandlerFunc(s.addSource)))
+	mux.Handle("GET /backups/sources/{id}", s.requireLogin(http.HandlerFunc(s.sourcePage)))
+	mux.Handle("POST /backups/sources/{id}/revoke", s.requireLogin(http.HandlerFunc(s.revokeSource)))
 	mux.Handle("GET /settings/public", s.requireLogin(http.HandlerFunc(s.publicPage)))
 	mux.Handle("POST /settings/public", s.requireLogin(http.HandlerFunc(s.savePublic)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
@@ -88,7 +95,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since": func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 		}).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
@@ -267,13 +274,19 @@ type pageData struct {
 	Public   config.Public
 	HasToken bool
 	Caddy    *reconcile.Result
+	// The backup target's pages.
+	Target  bool
+	Sources []sourceRow
+	Source  *config.Source
+	Conn    *connection
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, status int, d pageData) {
 	d.Unit = s.UnitID
 	d.Version = version.Version
 	d.LoggedIn = s.loggedIn(r)
-	d.Hub = s.Config.Get().Capabilities.SyncHub
+	caps := s.Config.Get().Capabilities
+	d.Hub, d.Target = caps.SyncHub, caps.BackupTarget
 	d.MinLength = auth.MinPasswordLen
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

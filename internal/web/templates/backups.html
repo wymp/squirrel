@@ -1,0 +1,38 @@
+{{define "content"}}
+<h1>Backups</h1>
+{{if not .Target}}
+<section class="card"><p>This unit isn't a backup target.</p></section>
+{{else}}
+<section class="card">
+  <h2>Computers and hubs backing up here</h2>
+  {{if .Sources}}
+  <table>
+    <thead><tr><th>Name</th><th>Last backup</th><th>Snapshots</th><th></th></tr></thead>
+    <tbody>
+    {{range .Sources}}
+      <tr{{if .Status.Err}} class="bad"{{end}}>
+        <td><a href="/backups/sources/{{.ID}}">{{.Name}}</a>{{if .Revoked}} <span class="optional">(revoked)</span>{{end}}</td>
+        <td>{{if .Revoked}}–{{else if .Status.Err}}Problem: {{.Status.Err}}{{else if not .Known}}Checking…{{else if .Status.Last.IsZero}}None yet{{else}}{{since .Status.Last}} ago{{end}}</td>
+        <td>{{if .Known}}{{.Status.Snapshots}}{{end}}</td>
+        <td>{{if not .Revoked}}<form method="post" action="/backups/sources/{{.ID}}/revoke" class="inline"><button type="submit" class="secondary small">Revoke</button></form>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="hint">Sources can add backups but never delete them. Revoking one stops it connecting; its backups are kept.</p>
+  {{else}}
+  <p>Nothing yet.</p>
+  {{end}}
+</section>
+<section class="card">
+  <h2>Add a computer</h2>
+  <p class="hint">Any computer that runs <a href="https://restic.net/" rel="noreferrer">restic</a> can back up here:
+  Linux, macOS or Windows. It gets its own repository and account, and a settings file to use.</p>
+  <form method="post" action="/backups/sources" class="row">
+    <label for="name" class="visually-hidden">Name</label>
+    <input id="name" name="name" placeholder="Name, like “Sam's laptop”" maxlength="64" required>
+    <button type="submit">Add</button>
+  </form>
+</section>
+{{end}}
+{{end}}

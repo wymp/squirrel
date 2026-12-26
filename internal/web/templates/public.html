@@ -17,6 +17,9 @@
     <input id="name" name="name" value="{{if .Public.Custom}}{{.Public.Name}}{{end}}" placeholder="files.example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
     <p class="hint">At your domain's DNS provider, point two CNAME records at your DuckDNS name: the domain itself
     (<code>files.example.com</code>) and <code>_acme-challenge.files.example.com</code>.</p>
+    <label for="port">Outside port <span class="optional">(if not 443)</span></label>
+    <input id="port" name="port" inputmode="numeric" pattern="[0-9]*" value="{{if .Public.Port}}{{.Public.Port}}{{end}}" placeholder="443">
+    <p class="hint">The port your router forwards to this unit, so the addresses squirrel gives out include it.</p>
     <button type="submit">Save</button>
     {{if .Doc.Public.Name}}<button type="submit" name="action" value="remove" class="secondary" formnovalidate>Turn off</button>{{end}}
   </form>
@@ -24,8 +27,7 @@
 <section class="card narrow">
   <h2>Before you turn it on</h2>
   <ul>
-    <li>On your router, forward a port to this unit's port 443. Any outside port works (443, 8443, …); you'll add it to
-    the address, like <code>https://files.example.com:8443</code>.</li>
+    <li>On your router, forward a port to this unit's port 443. Any outside port works (443, 8443, …); enter it above.</li>
     <li>Certificates are public record: once the unit has one, its name is listed in Certificate Transparency logs,
     where anyone can look it up. Only the name is published. Choose one you don't mind being known.</li>
   </ul>

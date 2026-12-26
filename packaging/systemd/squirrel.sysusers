@@ -2,5 +2,7 @@
 u squirrel - "Squirrel manager" /var/lib/squirrel/manager /usr/sbin/nologin
 # Caddy, the HTTPS front door (task 0026).
 u squirrel-caddy - "Squirrel Caddy" /var/lib/squirrel/caddy /usr/sbin/nologin
+# rest-server, on a backup target (task 0039).
+u squirrel-restic - "Squirrel rest-server" /var/lib/squirrel/restic-auth /usr/sbin/nologin
 # Syncthing, on a sync hub (task 0029).
 u squirrel-syncthing - "Squirrel Syncthing" /var/lib/squirrel/syncthing /usr/sbin/nologin

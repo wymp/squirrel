@@ -11,10 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wymp/squirrel/internal/auth"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/reconcile"
+	"github.com/wymp/squirrel/internal/target"
 )
 
 const (
@@ -385,5 +387,80 @@ func TestPublicAddress(t *testing.T) {
 	// Cross-site posts are refused like every other.
 	if w := tt.do(req{method: "POST", path: "/settings/public", cookie: sess, site: "cross-site", form: url.Values{"action": {"remove"}}}); w.Code != http.StatusForbidden {
 		t.Errorf("cross-site: %d", w.Code)
+	}
+}
+
+func TestBackupSources(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+
+	if w := tt.do(post("/backups/sources", url.Values{"name": {"Sam's laptop"}}, sess)); w.Code != http.StatusConflict {
+		t.Fatalf("not a target: %d", w.Code)
+	}
+	tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.BackupTarget = true
+		return nil
+	})
+	if w := tt.do(req{method: "GET", path: "/", cookie: sess}); !strings.Contains(w.Body.String(), `href="/backups"`) {
+		t.Error("no Backups link on a target")
+	}
+	if w := tt.do(post("/backups/sources", url.Values{"name": {"a\nb"}}, sess)); w.Code != http.StatusBadRequest {
+		t.Errorf("bad name: %d", w.Code)
+	}
+	w := tt.do(post("/backups/sources", url.Values{"name": {"Sam's laptop"}}, sess))
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/backups/sources/sams-laptop-") {
+		t.Fatalf("add: %d %s", w.Code, loc)
+	}
+	id := strings.TrimPrefix(loc, "/backups/sources/")
+	src := tt.srv.Config.Get().Target.Source(id)
+	rest, repo := tt.secrets[config.SourceRESTSecret(id)], tt.secrets[config.SourceRepoSecret(id)]
+	if src == nil || src.Kind != config.SourceClient || len(rest) < 40 || len(repo) < 40 || rest == repo {
+		t.Fatalf("source %+v, secrets %d %d", src, len(rest), len(repo))
+	}
+
+	page := tt.do(req{method: "GET", path: loc, cookie: sess})
+	body := page.Body.String()
+	if page.Header().Get("Cache-Control") != "no-store" {
+		t.Error("the connection page may be cached")
+	}
+	for _, want := range []string{"RESTIC_REPOSITORY=rest:https://" + unitID + ".local/restic/" + id + "/", "RESTIC_REST_USERNAME=" + id, rest, repo, "RESTIC_CACERT=", "squirrel-backup.timer"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("connection page lacks %q", want)
+		}
+	}
+	// With a public name, the public URL comes first, with its port.
+	tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Public = config.Public{Name: "home.duckdns.org", DuckDNS: "home", Port: 8443}
+		return nil
+	})
+	env := tt.do(req{method: "GET", path: loc + "?download=env", cookie: sess})
+	if !strings.Contains(env.Header().Get("Content-Disposition"), "attachment") ||
+		!strings.Contains(env.Body.String(), "\nRESTIC_REPOSITORY=rest:https://home.duckdns.org:8443/restic/"+id+"/\n") ||
+		!strings.Contains(env.Body.String(), "#RESTIC_REPOSITORY=rest:https://"+unitID+".local/") {
+		t.Errorf("env file:\n%s", env.Body.String())
+	}
+	if w := tt.do(req{method: "GET", path: "/backups/sources/nope-000000", cookie: sess}); w.Code != http.StatusNotFound {
+		t.Errorf("unknown source: %d", w.Code)
+	}
+	if w := tt.do(req{method: "GET", path: loc}); w.Code != http.StatusSeeOther {
+		t.Errorf("logged out: %d", w.Code)
+	}
+
+	tt.srv.TargetStatus = func() map[string]target.SourceStatus {
+		return map[string]target.SourceStatus{id: {Ready: true, Snapshots: 3, Last: time.Now().Add(-time.Hour)}}
+	}
+	if w := tt.do(req{method: "GET", path: "/backups", cookie: sess}); !strings.Contains(w.Body.String(), "Sam&#39;s laptop") || !strings.Contains(w.Body.String(), "1h0m0s ago") {
+		t.Errorf("list:\n%s", w.Body.String())
+	}
+	if w := tt.do(post("/backups/sources/"+id+"/revoke", url.Values{}, sess)); w.Code != http.StatusSeeOther {
+		t.Fatalf("revoke: %d", w.Code)
+	}
+	if !tt.srv.Config.Get().Target.Source(id).Revoked {
+		t.Error("not revoked")
+	}
+	if w := tt.do(req{method: "GET", path: loc + "?download=env", cookie: sess}); strings.Contains(w.Body.String(), rest) {
+		t.Error("a revoked source's settings are still offered")
 	}
 }

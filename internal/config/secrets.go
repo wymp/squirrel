@@ -21,7 +21,7 @@ type Secrets struct {
 	m    map[string]string
 }
 
-var secretName = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*$`)
+var secretName = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
 
 // OpenSecrets loads the secrets file at path (mode 0600), creating an empty store if it doesn't exist.
 func OpenSecrets(path string) (*Secrets, error) {
