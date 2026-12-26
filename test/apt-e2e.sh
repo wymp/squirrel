@@ -19,9 +19,9 @@ web="$net-web"; unit="$net-unit"
 # The test drive's loop device and device-mapper volumes belong to the host's kernel, not the container: release them
 # even when keeping the containers.
 release_drive() {
-  # The services first: each has its own mount namespace, which holds the volume open.
+  # Every squirrel service first: each has its own mount namespace, which can hold the volume open.
   docker exec "$unit" sh -c 'export DM_DISABLE_UDEV=1
-    systemctl stop squirrel-storage squirrel-syncthing squirrel-rest-server squirrel-backup squirrel-maintenance 2>/dev/null
+    systemctl stop "squirrel-*" 2>/dev/null
     umount /srv/squirrel/data 2>/dev/null
     lvm vgchange --activate n squirrel >/dev/null 2>&1
     for m in /dev/mapper/squirrel-*; do [ -e "$m" ] && cryptsetup close "${m#/dev/mapper/}"; done
@@ -89,6 +89,8 @@ docker run -d --name "$unit" --network "$net" --privileged --cgroupns=host \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock \
   -v "$repo/scripts/install.sh:/install.sh:ro" squirrel-e2e-systemd >/dev/null
 for _ in $(seq 30); do grep -qE 'running|degraded' <<<"$(out 'systemctl is-system-running')" && break; sleep 1; done
+# As systemd makes it on a real system (Docker leaves it private): mounts and unmounts reach services' namespaces.
+in_unit 'mount --make-rshared /'
 
 step "the owner's own changes"
 in_unit 'mkdir -p /boot/firmware && apt-get update -qq && apt-get install -y -qq nano >/dev/null 2>&1' || fail "couldn't install the owner's package"
