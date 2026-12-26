@@ -133,7 +133,7 @@ func TestExitCodes(t *testing.T) {
 	if sum, err := r.Backup(context.Background(), repo, BackupOptions{Paths: []string{"/a"}}); !errors.Is(err, ErrIncomplete) || sum == nil {
 		t.Errorf("incomplete: %v %v", sum, err)
 	}
-	if _, err := r.Forget(context.Background(), repo, DefaultPolicy, nil); err == nil {
+	if _, err := r.Forget(context.Background(), repo, DefaultPolicy, nil, false); err == nil {
 		t.Error("forget without a set's tags ran")
 	}
 }
@@ -210,7 +210,10 @@ func TestReal(t *testing.T) {
 		}
 	}
 	// On the drive, retention runs; through rest-server, a source can't delete anything.
-	if f, err := r.Forget(ctx, local, Policy{Within: "1d"}, []string{"set:docs"}); err != nil || f != (Forgotten{Kept: 1}) {
+	if f, err := r.Forget(ctx, local, Policy{Within: "1d"}, []string{"set:docs"}, true); err != nil || f != (Forgotten{Kept: 1}) {
+		t.Errorf("forget --dry-run on the drive: %+v %v", f, err)
+	}
+	if f, err := r.Forget(ctx, local, Policy{Within: "1d"}, []string{"set:docs"}, false); err != nil || f != (Forgotten{Kept: 1}) {
 		t.Errorf("forget on the drive: %+v %v", f, err)
 	}
 	if err := r.Prune(ctx, local); err != nil {
@@ -221,7 +224,7 @@ func TestReal(t *testing.T) {
 	if _, err := r.Backup(ctx, remote, BackupOptions{Paths: []string{filepath.Join(data, "docs")}, Tags: []string{"set:docs"}, Host: "hub"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Forget(ctx, remote, Policy{Daily: 1}, []string{"set:docs"}); err == nil {
+	if _, err := r.Forget(ctx, remote, Policy{Daily: 1}, []string{"set:docs"}, false); err == nil {
 		t.Error("forget through an append-only rest-server succeeded")
 	}
 	if snaps, _ := r.Snapshots(ctx, remote); len(snaps) != 2 {

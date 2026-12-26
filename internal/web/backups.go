@@ -154,7 +154,8 @@ Description=Back up to %[1]s
 [Service]
 Type=oneshot
 EnvironmentFile=%%h/.config/squirrel/squirrel-%[2]s.env
-ExecStart=/usr/bin/restic backup --exclude-caches --one-file-system %%h
+# --retry-lock (restic 0.16 or later): wait while the target prunes, rather than fail.
+ExecStart=/usr/bin/restic backup --retry-lock 2h --exclude-caches --one-file-system %%h
 
 # ~/.config/systemd/user/squirrel-backup.timer
 [Unit]

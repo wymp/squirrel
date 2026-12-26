@@ -261,7 +261,8 @@ The backup model (S04–S07, S17, S18, S20):
 - **Maintenance on the target** (task 0042): retention (`restic forget`, then `prune`) and integrity checks (`restic
   check`, reading a rotating twelfth of the data) run on the target, directly on the drive, about weekly per
   repository. Sources can only append (§9). It runs as its own user in rest-server's group (repositories are
-  group-accessible), so rest-server's account never holds a password. restic's locks keep a prune and a backup apart.
+  group-accessible), so rest-server's account never holds a password. restic's locks keep a prune and a backup apart;
+  everything else reads without a lock, so a pass with nothing to prune never holds up a backup.
 - **How retention reaches the target:** each hub snapshot carries its set's policy as a tag (`squirrel-keep:…`); the
   newest decides. A client's policy is set on the target, and applies to repositories without hub sets. Every policy also keeps everything from the last 14 days,
   so a taken-over source can't have its history pruned at once.

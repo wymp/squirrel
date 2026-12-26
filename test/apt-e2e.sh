@@ -154,7 +154,8 @@ in_unit "mkdir -p /root/.config/squirrel &&
   || fail "couldn't download the CA certificate or the settings"
 restic_as_client() { in_unit "set -a; . /root/.config/squirrel/squirrel-$src.env; set +a; /usr/libexec/squirrel/restic $1"; }
 for f in /etc/hostname /etc/hostname; do # twice: forget would have one to delete
-  restic_as_client "backup --quiet $f" >/dev/null || fail "the computer couldn't back up through Caddy"
+  # As the page's timer does: wait for the target's maintenance (its first pass may be running) rather than fail.
+  restic_as_client "backup --quiet --retry-lock 5m $f" >/dev/null || fail "the computer couldn't back up through Caddy"
 done
 grep -q '"snapshots_count":2' <<<"$(restic_as_client 'stats --json --mode raw-data' 2>/dev/null)" || fail "the snapshots aren't there"
 if restic_as_client 'forget --keep-last 1' >/dev/null 2>&1; then fail "a source deleted a snapshot"; fi

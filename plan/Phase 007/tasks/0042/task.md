@@ -38,8 +38,13 @@ run on the same repository at once.
 - **Runs:** the manager starts a pass daily (Backups → Maintenance, default 04:30) and on **Run maintenance
   now**. Each repository gets `forget` per set (grouped by host and paths, filtered by the set's tag, so a policy
   change doesn't split a set's history), `prune` if anything went, and `check --read-data-subset n/12`, rotating, about
-  once a week (a failed or locked attempt retries the next day). restic's own locks keep a prune and a backup apart:
-  maintenance waits up to an hour for a backup, a hub's backup up to two hours for maintenance.
+  once a week (a failed or locked attempt retries the next day). **Locks:** only `forget` and `prune` take restic's
+  exclusive lock, and only when the dry run (without a lock) says something will go; listing and `check` read without
+  a lock (safe here: sources can only append, and maintenance is the only thing that prunes), and a check problem is
+  confirmed with the lock before it's reported. So a pass with nothing to remove never holds up a source's backup.
+  When it must lock, maintenance waits up to an hour for a backup, a hub's backup up to two hours for maintenance,
+  and the computer's timer on the "Add a computer" page uses `--retry-lock 2h`. CI caught the first version, which
+  locked on every pass, failing a computer's backup that started at the same moment.
 - **Results:** a state file the manager reads: each repository's size on the drive, snapshots, the last check and the
   data it read, what retention removed and each set's policy as applied, and sets whose newest snapshot is far smaller
   than the previous one (S07's target-side flag, by the hub's own guard thresholds). Shown on the Backups page and

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -231,13 +232,44 @@ func TestReal(t *testing.T) {
 		t.Errorf("forced: %+v", h)
 	}
 
+	// A source backing up while a pass runs (it holds restic's shared lock): a pass with nothing to remove reads and
+	// checks without a lock and isn't held up; one that must remove waits, then reports that it will retry.
+	backup := exec.CommandContext(ctx, bin, "-r", client.Location, "--no-cache", "backup", "--stdin", "--stdin-filename", "slow")
+	backup.Env = append(os.Environ(), "RESTIC_PASSWORD="+client.Password)
+	stdin, _ := backup.StdinPipe()
+	if err := backup.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if locks, _ := os.ReadDir(filepath.Join(client.Location, "locks")); len(locks) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	r.Run(ctx, job, st)
+	if c := st.Sources["laptop-bbbbbb"]; c.Err != "" || c.Subset != "4/12" {
+		t.Errorf("a pass with nothing to remove, during a backup: %+v", c)
+	}
+	backupAt(client, data, 30) // now there's something to remove; the lock it needs is busy
+	rr.RetryLock = time.Second
+	r.Run(ctx, job, st)
+	if c := st.Sources["laptop-bbbbbb"]; !c.Waiting || !strings.Contains(c.Err, "the next pass tries again") || c.Subset != "4/12" {
+		t.Errorf("a pass that must remove, during a backup: %+v", c)
+	}
+	stdin.Close()
+	backup.Wait()       // an empty stdin makes restic exit 3 (incomplete); only its lock mattered
+	r.Run(ctx, job, st) // a failed attempt retries at the next pass
+	if c := st.Sources["laptop-bbbbbb"]; c.Err != "" || c.Waiting || c.Removed != 1 || c.Subset != "5/12" {
+		t.Errorf("the next pass: %+v", c)
+	}
+
 	// State round-trips through its file.
 	path := filepath.Join(dir, "state.json")
 	if err := WriteState(path, st); err != nil {
 		t.Fatal(err)
 	}
 	back, err := ReadState(path)
-	if err != nil || back.Sources["hub-aaaaaa"].Subset != "3/12" {
+	if err != nil || back.Sources["laptop-bbbbbb"].Subset != "5/12" {
 		t.Errorf("state file: %+v %v", back, err)
 	}
 }

@@ -10,7 +10,8 @@
 // set decides; a restic client's policy is set on the target. Which applies is read from the repository itself (a hub
 // may well have been added as a computer, by pasting its settings): one with hub sets in it is a hub's. Every policy also keeps everything from the last
 // FloorDays days, so a source that's been taken over can't have its history pruned at once by sending a tiny policy.
-// restic's own locks keep a backup and a prune apart: each waits for the other (Runner.RetryLock).
+// restic's own locks keep a backup and a prune apart: each waits for the other (Runner.RetryLock). Everything else
+// reads without a lock, so a pass with nothing to remove never holds up a source's backup.
 package maintain
 
 import (
@@ -133,13 +134,21 @@ func (r *Runner) source(ctx context.Context, s JobSource, ss *SourceState, force
 		return
 	}
 	ss.Size, ss.Seen = dirSize(dir), now
-	snaps, err := r.Restic.Snapshots(ctx, repo)
+	// Reading takes no lock: sources only append, and this is the only thing that prunes. A source's backup is never
+	// held up by a pass that has nothing to remove.
+	noLock := *r.Restic
+	noLock.NoLock = true
+	snaps, err := noLock.Snapshots(ctx, repo)
 	if err != nil {
 		ss.Err = r.problem(ss, err)
 		return
 	}
 	ss.Snapshots = len(snaps)
 	ss.Shrunk = shrunk(snaps)
+	if len(snaps) == 0 {
+		ss.Err = ""
+		return // nothing to keep, prune or check yet
+	}
 	// Due: a week since the last success, give or take a pass's timing; or the last attempt failed.
 	if !force && !ss.Maintained.IsZero() && now.Sub(ss.Maintained) < Interval-12*time.Hour && ss.Err == "" {
 		return
@@ -147,7 +156,11 @@ func (r *Runner) source(ctx context.Context, s JobSource, ss *SourceState, force
 	ss.Attempted, ss.Err, ss.Waiting = now, "", false
 	log := r.log().With("source", s.ID)
 
-	sets, removed, err := r.retention(ctx, s, repo, snaps)
+	// What retention would remove, without a lock; only then the real thing, which locks the repository.
+	sets, removed, err := r.retention(ctx, &noLock, s, repo, snaps, true)
+	if err == nil && removed > 0 {
+		sets, removed, err = r.retention(ctx, r.Restic, s, repo, snaps, false)
+	}
 	ss.Sets, ss.Removed = sets, removed
 	if err != nil {
 		ss.Err = r.problem(ss, fmt.Errorf("retention: %w", err))
@@ -170,7 +183,12 @@ func (r *Runner) source(ctx context.Context, s JobSource, ss *SourceState, force
 		n = 1
 	}
 	subset := fmt.Sprintf("%d/%d", n, Subsets)
-	if err := r.Restic.Check(ctx, repo, subset); err != nil {
+	// Without a lock first; a problem is confirmed with the lock (a backup writing as it ran can look like one).
+	err = noLock.Check(ctx, repo, subset)
+	if err != nil {
+		err = r.Restic.Check(ctx, repo, subset)
+	}
+	if err != nil {
 		ss.Err = r.problem(ss, fmt.Errorf("check (%s of the data): %w", subset, err))
 		log.Warn("check failed", "subset", subset, "error", err)
 		return
@@ -180,8 +198,8 @@ func (r *Runner) source(ctx context.Context, s JobSource, ss *SourceState, force
 	log.Info("maintained", "removed", removed, "checked", subset)
 }
 
-// retention applies each set's policy and reports what it removed.
-func (r *Runner) retention(ctx context.Context, s JobSource, repo restic.Repo, snaps []restic.Snapshot) ([]SetRun, int, error) {
+// retention applies each set's policy (or, with dryRun, works out what it would do) and reports what it removed.
+func (r *Runner) retention(ctx context.Context, rr *restic.Runner, s JobSource, repo restic.Repo, snaps []restic.Snapshot, dryRun bool) ([]SetRun, int, error) {
 	sets := Policies(snaps)
 	if len(sets) == 0 {
 		p := s.Policy
@@ -189,14 +207,14 @@ func (r *Runner) retention(ctx context.Context, s JobSource, repo restic.Repo, s
 			p = restic.DefaultPolicy
 		}
 		p = p.WithFloor(FloorDays)
-		f, err := r.Restic.ForgetAll(ctx, repo, p)
+		f, err := rr.ForgetAll(ctx, repo, p, dryRun)
 		return []SetRun{{Policy: p, Removed: f.Removed}}, f.Removed, err
 	}
 	var runs []SetRun
 	total := 0
 	for _, set := range sets {
 		p := set.Policy.WithFloor(FloorDays)
-		f, err := r.Restic.Forget(ctx, repo, p, []string{set.Tag})
+		f, err := rr.Forget(ctx, repo, p, []string{set.Tag}, dryRun)
 		runs = append(runs, SetRun{Set: strings.TrimPrefix(set.Tag, setTagPrefix), Policy: p, Removed: f.Removed})
 		total += f.Removed
 		if err != nil {

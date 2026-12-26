@@ -72,6 +72,9 @@ type Runner struct {
 	// RetryLock, if set, makes restic wait this long for another run's lock instead of failing with ErrLocked: a
 	// backup waits for the target's maintenance, and maintenance for a backup (task 0042).
 	RetryLock time.Duration
+	// NoLock runs without taking the repository's lock: only for reading, and only where no one else can prune
+	// (a target, whose sources can only append).
+	NoLock bool
 }
 
 // NewPassword returns a new random repository password (256 bits).
@@ -93,7 +96,9 @@ func (r *Runner) run(ctx context.Context, repo Repo, out io.Writer, args ...stri
 	if r.CacheDir != "" {
 		full = append(full, "--cache-dir", r.CacheDir)
 	}
-	if r.RetryLock > 0 {
+	if r.NoLock {
+		full = append(full, "--no-lock")
+	} else if r.RetryLock > 0 {
 		full = append(full, "--retry-lock", r.RetryLock.String())
 	}
 	full = append(full, args...)
@@ -432,27 +437,30 @@ type Forgotten struct {
 }
 
 // Forget applies a retention policy to the snapshots with all of tags (one backup set), grouped by host and paths,
-// and reports how many it removed. It doesn't prune: see Prune. It runs on the target, directly on the drive (S04):
-// sources can only append.
-func (r *Runner) Forget(ctx context.Context, repo Repo, p Policy, tags []string) (Forgotten, error) {
+// and reports how many it removed (or, with dryRun, would remove). It doesn't prune: see Prune. It runs on the target,
+// directly on the drive (S04): sources can only append.
+func (r *Runner) Forget(ctx context.Context, repo Repo, p Policy, tags []string, dryRun bool) (Forgotten, error) {
 	if len(tags) == 0 {
 		return Forgotten{}, errors.New("restic forget: a backup set's tags are required, so one set's policy never touches another's snapshots")
 	}
-	return r.forget(ctx, repo, p, "--tag", strings.Join(tags, ","))
+	return r.forget(ctx, repo, p, dryRun, "--tag", strings.Join(tags, ","))
 }
 
 // ForgetAll applies a retention policy to every snapshot in the repository, grouped by host and paths: a restic
 // client's repository, whose policy is set on the target.
-func (r *Runner) ForgetAll(ctx context.Context, repo Repo, p Policy) (Forgotten, error) {
-	return r.forget(ctx, repo, p)
+func (r *Runner) ForgetAll(ctx context.Context, repo Repo, p Policy, dryRun bool) (Forgotten, error) {
+	return r.forget(ctx, repo, p, dryRun)
 }
 
-func (r *Runner) forget(ctx context.Context, repo Repo, p Policy, filter ...string) (Forgotten, error) {
+func (r *Runner) forget(ctx context.Context, repo Repo, p Policy, dryRun bool, filter ...string) (Forgotten, error) {
 	if err := p.Validate(); err != nil {
 		return Forgotten{}, err
 	}
 	// Grouping by tags too would split a set's history whenever its policy tag changed.
 	args := append([]string{"forget", "--json", "--group-by", "host,paths"}, filter...)
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
 	args = append(args, p.args()...)
 	var out bytes.Buffer
 	if err := r.run(ctx, repo, &out, args...); err != nil {
