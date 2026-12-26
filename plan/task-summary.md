@@ -52,7 +52,7 @@ Top-level tasks only, in rough execution order. Check a box when the task's stat
 
 ## Phase 006 - Backups
 
-* [ ] [0031 - restic on the hub](<./Phase 006/tasks/0031/task.md>)
+* [x] [0031 - restic on the hub](<./Phase 006/tasks/0031/task.md>)
 * [ ] [0032 - Backup sets](<./Phase 006/tasks/0032/task.md>)
 * [ ] [0033 - Retention policies](<./Phase 006/tasks/0033/task.md>)
 * [ ] [0034 - Backup safety guards](<./Phase 006/tasks/0034/task.md>)

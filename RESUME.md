@@ -20,8 +20,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
 3. **Public HTTPS (0026), the rest:** renewal alerts (with 0014) and downloading the unit's own CA for the `.local`
    name.
-4. **No hardware needed, in rough order:** restic and the backup runner (0031, 0035), the backup-target capability
-   with rest-server (0039), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
+4. **No hardware needed, in rough order:** the backup-target capability with rest-server (0039), the backup runner
+   (0035, with sets 0032, retention 0033 and guards 0034), the setup wizard's UI (0016), storage with loop devices in privileged containers (0020,
    0022, 0023, 0058), and the rest of 0014 (restarts, rollback, alerts). Each privileged step adds a helper
    operation (0012).
 
@@ -41,7 +41,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 - **Go toolchain:** if `go` isn't installed, `scripts/go` uses Docker's `golang:1.27` image. `make check`, `make deb`,
   `make deb-tools`, `make deb-keyring`; `test/apt-e2e.sh` installs and updates from a signed repository in
   containers (also in CI; `SQUIRREL_E2E_KEEP=1` keeps the containers to look at). nfpm runs from Docker's
-  `goreleaser/nfpm` image. Tests against real tools: `SQUIRREL_SYNCTHING=<binary>` and `SQUIRREL_CADDY=<binary>`.
+  `goreleaser/nfpm` image. Tests against real tools: `SQUIRREL_SYNCTHING`, `SQUIRREL_CADDY`, `SQUIRREL_RESTIC` and
+  `SQUIRREL_REST_SERVER` (each the binary's path; `scripts/package-tool TOOL amd64` leaves them in `build/tools/`).
 - **Bundled tools:** pinned in `packaging/tools/`; the daily Tools workflow bumps them and cuts patch releases on its
   own once a first release exists. Caddy uses squirrel's own DuckDNS adapter (`caddy-dns/duckdns` has no license).
 - **Working style:** the author prefers decisions asked one batch at a time, through the question tool when
