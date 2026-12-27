@@ -17,8 +17,27 @@ computers and phones, and backed up across locations. No subscription, and no th
 
 ## Status
 
-**Early development.** The design is settled enough to build on; the first code is the unit identity and
-provisioning tool (`squirrel-provision`). Nothing is ready to install yet.
+**Early: 0.1.0 is out, for testing.** It's built and checked in containers; it hasn't run on real Raspberry Pis yet.
+There's no ready-made image yet either: install it on Raspberry Pi OS.
+
+## Installing on Raspberry Pi OS
+
+1. Flash **Raspberry Pi OS Lite (64-bit)** with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In its
+   customisation, set your user, turn SSH on, and leave the hostname as `raspberrypi`: squirrel names the unit after
+   its ID (`squirrel-xxxxxxxx`) so its dashboard is at `https://squirrel-xxxxxxxx.local`.
+2. Boot it on your network, log in over SSH, and update it: `sudo apt update && sudo apt full-upgrade -y && sudo reboot`.
+3. Install squirrel:
+
+   ```sh
+   curl -fsSL https://wymp.github.io/squirrel/install.sh | sudo sh
+   ```
+
+   It prints the unit's **setup code**, and says where its **unit card** is. Keep the card: its unit key unlocks the
+   unit's drives.
+4. Open `https://squirrel-xxxxxxxx.local` (your browser will warn about the certificate the first time: the unit
+   signs its own), log in with the setup code, and follow the setup.
+
+Packages update themselves from then on. Uninstall with `sudo apt purge squirrel squirrel-archive-keyring`.
 
 | Read | For |
 |---|---|

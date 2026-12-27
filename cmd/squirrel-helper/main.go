@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
@@ -131,6 +132,11 @@ func run(args []string) error {
 				fmt.Fprintf(os.Stderr, "squirrel-helper: warning: %v\n", err)
 			}
 			if changed {
+				// avahi reads the hostname when it starts: restart it so the new .local name answers now, not after a
+				// reboot. try-restart does nothing if avahi isn't running.
+				if out, err := exec.Command("systemctl", "try-restart", "avahi-daemon.service").CombinedOutput(); err != nil {
+					fmt.Fprintf(os.Stderr, "squirrel-helper: warning: restarting avahi: %v %s\n", err, out)
+				}
 				fmt.Printf("unit %s: hostname set; reachable as %s.local\n", b.UnitID, b.UnitID)
 			}
 		}
