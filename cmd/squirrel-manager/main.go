@@ -26,6 +26,7 @@ import (
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/metrics"
 	"github.com/wymp/squirrel/internal/notify"
+	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/reconcile"
@@ -52,6 +53,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "maintain" {
 		os.Exit(runMaintain(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "copy" {
+		os.Exit(runCopy(os.Args[2:]))
 	}
 	listen := flag.String("listen", "127.0.0.1:8080", "address to listen on (Caddy fronts it, S10)")
 	interval := flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile even without changes")
@@ -141,7 +145,7 @@ func main() {
 		System: system,
 		// A restart mustn't cut these short.
 		Busy: func(ctx context.Context) string {
-			for unit, what := range map[string]string{"squirrel-backup.service": "a backup", "squirrel-maintenance.service": "maintenance", restore.Unit: "a restore"} {
+			for unit, what := range map[string]string{"squirrel-backup.service": "a backup", "squirrel-maintenance.service": "maintenance", restore.Unit: "a restore", offcopy.Unit: "an offline copy"} {
 				if running, err := services.Running(ctx, unit); err != nil || running {
 					return what
 				}
@@ -188,6 +192,7 @@ func main() {
 		}
 	}()
 	certs := &caddy.CertCheck{}
+	copies := &offcopy.Manager{Config: store.Get, Secrets: secrets, Services: services}
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
 		Config:       store.Get,
@@ -201,6 +206,7 @@ func main() {
 		Usage:        usageRec.Latest,
 		TargetSpace:  targetSpace.Get,
 		Certificate:  certs.State,
+		Copy:         copies.Status,
 	}}
 	unitMetrics := metrics.Sources{
 		Usage:        usageRec.Latest,
@@ -294,6 +300,8 @@ func main() {
 		Usage:           usageRec.Latest,
 		SpaceHandler:    spaceHandler,
 		Certificate:     certs.State,
+		Copy:            copies,
+		PrepareCopy:     drives.PrepareCopy,
 		TargetSpace:     targetSpace.Get,
 		FactoryReset:    system.FactoryReset,
 		Health:          func() metrics.Health { return metrics.ReadHealth("", "") },
@@ -402,6 +410,28 @@ func runRestore(args []string) int {
 		return 1
 	}
 	log.Info("restore finished")
+	return 0
+}
+
+// runCopy is squirrel-copy.service: every repository on the target copied to the offline copy drive, which the
+// service's ExecStartPre has mounted (task 0038). It exits non-zero if any repository wasn't copied.
+func runCopy(args []string) int {
+	fs := flag.NewFlagSet("copy", flag.ExitOnError)
+	jobFile := fs.String("job", offcopy.JobFile, "the job the manager wrote")
+	status := fs.String("status", offcopy.StatusFile, "where the status goes")
+	resticBin := fs.String("restic", restic.Binary, "restic")
+	fs.Parse(args)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Maintenance or a backup may hold a repository for a while; wait rather than fail.
+	rr := &restic.Runner{Binary: *resticBin, CacheDir: filepath.Join(filepath.Dir(*status), "cache"), RetryLock: time.Hour}
+	st, err := offcopy.RunJob(ctx, &offcopy.Runner{Restic: rr, Log: log}, *jobFile, *status)
+	if err != nil {
+		log.Error("offline copy", "err", err)
+		return 1
+	}
+	log.Info("offline copy finished", "repositories", len(st.Repos))
 	return 0
 }
 

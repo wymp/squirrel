@@ -129,6 +129,8 @@ type Drive struct {
 	Size      int64  `json:"size"`
 	State     string `json:"state"`
 	Detail    string `json:"detail,omitempty"`
+	// UUID is a copy drive's LUKS UUID, how a copy finds it again.
+	UUID string `json:"uuid,omitempty"`
 }
 
 // Preparable reports whether the drive may be erased and added.
@@ -256,15 +258,47 @@ func (p *Pool) List(ctx context.Context) ([]Drive, error) {
 			continue
 		}
 		drive := Drive{Path: d.Path, Model: str(d.Model), Serial: str(d.Serial), Transport: str(d.Tran), Size: int64(d.Size)}
+		if str(d.FSType) == "" && len(d.Children) == 0 {
+			p.probe(ctx, &d)
+		}
 		drive.State, drive.Detail = classify(d, members)
+		if drive.State == DriveCopy {
+			drive.UUID = str(d.UUID)
+		}
 		drives = append(drives, drive)
 	}
 	return drives, nil
 }
 
+// probe fills in what's on a drive lsblk sees as blank: lsblk reads udev's database, which has nothing for a drive
+// formatted moments ago, or where udev doesn't run (a container). blkid reads the drive itself.
+func (p *Pool) probe(ctx context.Context, d *blockDev) {
+	out, err := p.Run.Run(ctx, Blkid, "--probe", "--output", "export", "--", d.Path)
+	if err != nil {
+		return // exit 2: nothing on it
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || v == "" {
+			continue
+		}
+		switch k {
+		case "TYPE":
+			d.FSType = &v
+		case "LABEL":
+			d.Label = &v
+		case "UUID":
+			d.UUID = &v
+		}
+	}
+}
+
 func classify(d blockDev, members map[string]bool) (state, detail string) {
 	if str(d.FSType) == "crypto_LUKS" && members[str(d.UUID)] {
 		return DriveMember, ""
+	}
+	if str(d.FSType) == "crypto_LUKS" && strings.HasPrefix(str(d.Label), CopyLabelPrefix) && len(d.Children) == 0 {
+		return DriveCopy, "an offline copy drive"
 	}
 	var mounts []string
 	stacked := false
@@ -349,6 +383,12 @@ func hasWord(s, w string) bool {
 }
 
 var devicePath = regexp.MustCompile(`^/dev/[a-z][a-z0-9]{1,31}$`)
+
+// luksUUID is a LUKS header's UUID.
+var luksUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// ValidUUID reports whether s is a LUKS header's UUID.
+func ValidUUID(s string) bool { return luksUUID.MatchString(s) }
 
 // ValidDevice reports whether path looks like a whole-disk device name (checked again against the listing).
 func ValidDevice(path string) bool { return devicePath.MatchString(path) }

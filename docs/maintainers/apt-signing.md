@@ -4,7 +4,9 @@ Decision S27: an OpenPGP **master key**, kept offline by a maintainer, certifies
 sign the repository's indexes. Units trust the master key (through the `squirrel-archive-keyring` package), so a new
 subkey needs no change on any unit; only the master key's own replacement does.
 
-`scripts/apt-key-ceremony` does every step below. It needs GnuPG 2.2 or newer.
+`scripts/apt-key-ceremony` does every step below. It needs GnuPG 2.2 or newer. Each run also writes a short
+`README.txt` into the key directory, with the fingerprints and when and how to use the key, for whoever opens it a year
+later.
 
 ## Where the keys live
 

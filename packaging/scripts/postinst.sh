@@ -27,6 +27,9 @@ else
   install -d -m 2750 -o squirrel-backup -g squirrel /var/lib/squirrel/backup
   install -d -m 2750 -o squirrel -g squirrel-maint /var/lib/squirrel/maintenance-job
   install -d -m 2750 -o squirrel-maint -g squirrel /var/lib/squirrel/maintenance
+  install -d -m 2750 -o squirrel -g squirrel-maint /var/lib/squirrel/copy-job
+  install -d -m 2750 -o squirrel-maint -g squirrel /var/lib/squirrel/copy
+  install -d -m 0755 -o root -g root /srv/squirrel/copy
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload

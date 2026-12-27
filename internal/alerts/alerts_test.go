@@ -11,6 +11,7 @@ import (
 	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
+	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
@@ -204,5 +205,39 @@ func TestCertificateAlert(t *testing.T) {
 		if got := alert(); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%+v: %q", c.cert, got)
 		}
+	}
+}
+
+func TestCopyAlert(t *testing.T) {
+	doc := config.Default("squirrel-0a1b2c3d")
+	doc.Capabilities.BackupTarget = true
+	var st *offcopy.Status
+	s := Sources{Config: func() *config.Document { return doc }, Copy: func() (*offcopy.Status, error) { return st, nil }}
+	alert := func() string {
+		for _, a := range s.Current(context.Background()) {
+			if a.Key == "copy" {
+				return a.Title + ": " + a.Message
+			}
+		}
+		return ""
+	}
+	now := time.Now()
+	for _, c := range []struct {
+		st   *offcopy.Status
+		want string
+	}{
+		{nil, ""},
+		{&offcopy.Status{State: offcopy.Done, LastOK: now.Add(-10 * 24 * time.Hour)}, ""},
+		{&offcopy.Status{State: offcopy.Running, LastOK: now.Add(-40 * 24 * time.Hour)}, "Time for an offline copy: The last offline copy was 40 days ago"},
+		{&offcopy.Status{State: offcopy.Failed, Err: "1 of 2 repositories weren't copied"}, "didn't finish: 1 of 2 repositories weren't copied."},
+	} {
+		st = c.st
+		if got := alert(); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c.st, got)
+		}
+	}
+	doc.Capabilities.BackupTarget = false
+	if alert() != "" {
+		t.Error("an alert on a unit that isn't a target")
 	}
 }

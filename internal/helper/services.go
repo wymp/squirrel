@@ -120,6 +120,15 @@ func (s Storage) Prepare(ctx context.Context, device, keySuffix string) error {
 	return s.Client.Call(ctx, "storage.prepare", PrepareArgs{Device: device, KeySuffix: keySuffix}, nil)
 }
 
+// PrepareCopy erases a drive and makes it an offline copy drive (task 0038).
+func (s Storage) PrepareCopy(ctx context.Context, device, keySuffix string) (*storage.Drive, error) {
+	var d storage.Drive
+	if err := s.Client.Call(ctx, "copy.prepare", PrepareArgs{Device: device, KeySuffix: keySuffix}, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
 // System is the helper's view of updates and restarts, for the manager (task 0014).
 type System struct {
 	Client *Client

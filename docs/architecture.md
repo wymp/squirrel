@@ -307,8 +307,15 @@ The backup model (S04–S07, S17, S18, S20):
   the manager that answers it and passes the rest to rest-server. The hub shows each target's space and warns before
   one fills.
 - **Offline copies:**
-  - A USB drive plugged into any squirrel unit: `restic copy` from a repository, with the same chunking settings, so
-    later copies are incremental.
+  - **A USB drive plugged into a backup target** (task 0038): **Backups → Offline copy** prepares it (LUKS2 with the
+    unit's drive key, a filesystem, labelled `squirrel-copy-<unit>` so it's never offered as a pool drive) and copies
+    every repository the target keeps to it with `restic copy`. A repository's first copy is made with
+    `init --copy-chunker-params`, so later copies send only what's new. The copy runs as `squirrel-copy.service`
+    (user `squirrel-maint`, sandboxed with no devices). It requires `squirrel-copy-drive.service`, in which the
+    helper opens and mounts the drive; that unit stops once the copy has, locking the drive whether the copy worked
+    or not, so it can be unplugged as soon as the page says so. A drive that can't be opened shows as a failed copy. The manager writes the job (the repositories and their passwords) to
+    `/var/lib/squirrel/copy-job/`; the service writes its status to `/var/lib/squirrel/copy/`. The owner is
+    reminded 30 days after the last good copy, and told when one fails. An update waits for a running copy.
   - **From any computer:** the target issues a read access, and the owner copies a repository to a USB drive with
     plain restic and the recovery-kit password. For owners with no squirrel unit at home.
 

@@ -242,3 +242,72 @@ func TestReal(t *testing.T) {
 		t.Errorf("nothing listening: %v", err)
 	}
 }
+
+// TestCopyReal copies a repository to another, as an offline copy does (task 0038): the copy has the same chunker
+// parameters, so a second copy transfers only what's new, and the copy opens on its own. Set SQUIRREL_RESTIC.
+func TestCopyReal(t *testing.T) {
+	bin := os.Getenv("SQUIRREL_RESTIC")
+	if bin == "" {
+		t.Skip("set SQUIRREL_RESTIC")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := &Runner{Binary: bin, CacheDir: filepath.Join(dir, "cache")}
+	src := Repo{Location: filepath.Join(dir, "src"), Password: "src-pw"}
+	dst := Repo{Location: filepath.Join(dir, "usb", "src"), Password: "src-pw"}
+	data := filepath.Join(dir, "data")
+	os.MkdirAll(data, 0o755)
+	big := make([]byte, 4<<20)
+	for i := range big {
+		big[i] = byte(i * 7 % 251)
+	}
+	os.WriteFile(filepath.Join(data, "big"), big, 0o644)
+	if err := r.Init(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Backup(ctx, src, BackupOptions{Paths: []string{data}, Host: "hub"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Copy(ctx, dst, src); !errors.Is(err, ErrNotExist) {
+		t.Errorf("copying to a repository that isn't there: %v", err)
+	}
+	if err := r.InitCopy(ctx, dst, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Copy(ctx, dst, src); err != nil {
+		t.Fatal(err)
+	}
+	size := func() int64 {
+		var n int64
+		filepath.Walk(filepath.Join(dst.Location, "data"), func(_ string, fi os.FileInfo, _ error) error {
+			if fi != nil && !fi.IsDir() {
+				n += fi.Size()
+			}
+			return nil
+		})
+		return n
+	}
+	first := size()
+	// A small change to the big file: the second copy adds a little, not the whole file again.
+	big[100] ^= 0xff
+	os.WriteFile(filepath.Join(data, "big"), big, 0o644)
+	if _, err := r.Backup(ctx, src, BackupOptions{Paths: []string{data}, Host: "hub"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Copy(ctx, dst, src); err != nil {
+		t.Fatal(err)
+	}
+	if grew := size() - first; grew <= 0 || grew > 2<<20 {
+		t.Errorf("the second copy added %d bytes for a one-byte change to a 4 MiB file", grew)
+	}
+	snaps, err := r.Snapshots(ctx, dst)
+	if err != nil || len(snaps) != 2 {
+		t.Fatalf("%d snapshots on the copy, %v", len(snaps), err)
+	}
+	if err := r.Check(ctx, dst, ""); err != nil {
+		t.Errorf("the copy doesn't check out on its own: %v", err)
+	}
+	if err := r.Copy(ctx, dst, Repo{Location: src.Location, Password: "wrong"}); err == nil {
+		t.Error("copied with the wrong source password")
+	}
+}

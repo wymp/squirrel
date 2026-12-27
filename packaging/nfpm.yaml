@@ -59,6 +59,10 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-restore.service
   - src: packaging/systemd/squirrel-maintenance.service
     dst: /usr/lib/systemd/system/squirrel-maintenance.service
+  - src: packaging/systemd/squirrel-copy.service
+    dst: /usr/lib/systemd/system/squirrel-copy.service
+  - src: packaging/systemd/squirrel-copy-drive.service
+    dst: /usr/lib/systemd/system/squirrel-copy-drive.service
   - src: packaging/systemd/squirrel-storage.service
     dst: /usr/lib/systemd/system/squirrel-storage.service
   - src: packaging/systemd/squirrel-helper.socket

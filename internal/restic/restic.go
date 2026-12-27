@@ -88,8 +88,17 @@ func NewPassword() string {
 
 // run runs `restic <args>` against repo, sending stdout to out (if not nil) and returning the end of stderr in errors.
 func (r *Runner) run(ctx context.Context, repo Repo, out io.Writer, args ...string) error {
+	return r.runFrom(ctx, repo, nil, out, args...)
+}
+
+// runFrom runs restic on repo, with from as the repository it reads from (restic's --from-repo: copy, and init
+// --copy-chunker-params). from's password goes through a pipe too, as fd 4.
+func (r *Runner) runFrom(ctx context.Context, repo Repo, from *Repo, out io.Writer, args ...string) error {
 	if repo.Location == "" || repo.Password == "" {
 		return errors.New("restic: repository location and password are required")
+	}
+	if from != nil && (from.Location == "" || from.Password == "" || from.IsREST()) {
+		return errors.New("restic: a local source repository and its password are required")
 	}
 	// Global options go before the command, so they can't land after a backup's "--".
 	full := []string{"--repo", repo.Location}
@@ -100,6 +109,9 @@ func (r *Runner) run(ctx context.Context, repo Repo, out io.Writer, args ...stri
 		full = append(full, "--no-lock")
 	} else if r.RetryLock > 0 {
 		full = append(full, "--retry-lock", r.RetryLock.String())
+	}
+	if from != nil {
+		full = append(full, "--from-repo", from.Location)
 	}
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, r.binary(), full...)
@@ -112,6 +124,22 @@ func (r *Runner) run(ctx context.Context, repo Repo, out io.Writer, args ...stri
 	cmd.ExtraFiles = []*os.File{pr} // fd 3
 	cmd.Env = append(baseEnv(), r.Env...)
 	cmd.Env = append(cmd.Env, "RESTIC_PASSWORD_FILE=/dev/fd/3")
+	if from != nil {
+		fr, fw, err := os.Pipe()
+		if err != nil {
+			pw.Close()
+			return err
+		}
+		defer fr.Close()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, fr) // fd 4
+		cmd.Env = append(cmd.Env, "RESTIC_FROM_PASSWORD_FILE=/dev/fd/4")
+		_, err = io.WriteString(fw, from.Password+"\n")
+		fw.Close()
+		if err != nil {
+			pw.Close()
+			return err
+		}
+	}
 	if repo.IsREST() {
 		cmd.Env = append(cmd.Env, "RESTIC_REST_USERNAME="+repo.RESTUser, "RESTIC_REST_PASSWORD="+repo.RESTPassword)
 	}
@@ -180,6 +208,17 @@ func (r *Runner) Init(ctx context.Context, repo Repo) error {
 }
 
 // Exists reports whether the repository exists and opens with its password.
+// InitCopy creates repo with from's chunker parameters, so copies from it into repo deduplicate (restic init
+// --copy-chunker-params).
+func (r *Runner) InitCopy(ctx context.Context, repo, from Repo) error {
+	return r.runFrom(ctx, repo, &from, io.Discard, "init", "--copy-chunker-params")
+}
+
+// Copy copies the snapshots repo doesn't have yet from from; only the data repo lacks is transferred.
+func (r *Runner) Copy(ctx context.Context, repo, from Repo) error {
+	return r.runFrom(ctx, repo, &from, io.Discard, "copy")
+}
+
 func (r *Runner) Exists(ctx context.Context, repo Repo) (bool, error) {
 	err := r.run(ctx, repo, io.Discard, "cat", "config")
 	if errors.Is(err, ErrNotExist) {

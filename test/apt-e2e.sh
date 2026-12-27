@@ -444,6 +444,43 @@ in_unit "! cryptsetup status squirrel-$uuid1 >/dev/null" || fail "the old half i
 in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data didn't survive the replacement"
 echo "ok: drives add space online or a mirror, are replaced online, and half a mirror runs only with the owner's go-ahead"
 
+step "an offline copy: every repository onto a drive that's locked again when it's done"
+copy_page() { page /backups/copy; }
+copy_state() { out 'cat /var/lib/squirrel/copy/status.json' | tr -d ' \n' | grep -o '"state":"[a-z]*"' | cut -d'"' -f4; }
+devc="$(attach drivecopy 300M)"
+[ -n "$devc" ] || fail "no loop device for the copy drive"
+grep -q "value=\"$devc\"" <<<"$(copy_page)" || { copy_page | sed -n '/<main/,/<\/main>/p'; fail "the drive isn't offered for copies"; }
+grep -q "^303" <<<"$(via "--max-time 300 --data-urlencode device=$devc -d erase=yes -d key_suffix=$suffix https://$id.local/backups/copy/prepare")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "preparing the copy drive failed"; }
+in_unit "! test -e /dev/mapper/squirrel-copy" || fail "the copy drive was left open after preparing it"
+uuidc="$(copy_page | grep -o 'name="drive" value="[^"]*"' | head -1 | cut -d'"' -f4)" || true
+[ "$uuidc" = "$(out "cryptsetup luksUUID $devc")" ] || fail "the prepared drive isn't offered to copy to"
+copied() { # N: start a copy and wait for it to finish
+  grep -q "^303" <<<"$(via "-d drive=$uuidc https://$id.local/backups/copy/start")" || fail "couldn't start copy $1"
+  for _ in $(seq 120); do grep -qE 'active|activating|deactivating' <<<"$(out 'systemctl is-active squirrel-copy-drive squirrel-copy' | grep -v inactive)" || break; sleep 1; done
+  [ "$(copy_state)" = "done" ] || { out 'cat /var/lib/squirrel/copy/status.json'; out 'journalctl -u squirrel-copy-drive -u squirrel-copy -n 30'; fail "copy $1 didn't finish"; }
+  in_unit "! test -e /dev/mapper/squirrel-copy && ! findmnt /srv/squirrel/copy >/dev/null" || fail "the copy drive wasn't locked after copy $1"
+}
+copied 1
+grep -q "you can unplug it" <<<"$(copy_page)" || fail "the page doesn't say the drive can be unplugged"
+copied 2
+# Unplugged: the copy says so, rather than nothing.
+in_unit "losetup -d $devc"
+grep -q "^303" <<<"$(via "-d drive=$uuidc https://$id.local/backups/copy/start")" || fail "couldn't start a copy with the drive unplugged"
+for _ in $(seq 60); do [ "$(copy_state)" = failed ] && break; sleep 1; done
+grep -q "plug it in and copy again" <<<"$(copy_page)" || { out 'journalctl -u squirrel-copy-drive -u squirrel-copy -n 20'; fail "a copy with the drive unplugged didn't say so"; }
+devc="$(attach drivecopy 300M)"
+[ -n "$devc" ] || fail "couldn't plug the copy drive back in"
+copied 3
+# The copy opens with the unit's key and holds the hub's own repository, readable with its usual password.
+# shellcheck disable=SC2016 # expands inside the unit
+n="$(out 'squirrel-helper copy-attach >/dev/null && set -a && . /root/hub.env && set +a &&
+  /usr/libexec/squirrel/restic -r /srv/squirrel/copy/restic/this-unit snapshots --json --no-lock; squirrel-helper copy-detach >/dev/null' | grep -o '"short_id"' | wc -l)"
+[ "$n" -gt 0 ] && [ "$n" = "$(as_hub 'snapshots --json --no-lock' | grep -o '"short_id"' | wc -l)" ] || fail "the copy doesn't hold the hub's snapshots ($n)"
+in_unit "! test -e /dev/mapper/squirrel-copy" || fail "the copy drive was left open after reading it"
+in_unit "losetup -d $devc"
+echo "ok: an offline copy holds every repository, and the drive is locked when it's done"
+
 step "notifications: a webhook set up in the dashboard gets the test message"
 # A webhook receiver next to the repository (the python image has what it takes).
 docker exec -d "$web" python -c '

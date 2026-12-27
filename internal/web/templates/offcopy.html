@@ -1,0 +1,59 @@
+{{define "content"}}{{with .OffCopy}}
+<p><a href="/backups">← Backups</a></p>
+<h1>Offline copy</h1>
+<section class="card">
+  <p>A copy of every backup this unit keeps, on a USB drive you plug in now and then and keep unplugged the rest of
+  the time: it survives what could reach the unit while it's connected, like a mistake, an attack or a power surge.
+  Each copy adds only what's new since the last one.</p>
+  <p class="hint">The drive is encrypted like the unit's own, so the unit card opens it on any Linux computer, and each
+  repository on it opens with restic and its password from the recovery kit (Settings → Recovery kit).</p>
+  {{if .Overdue}}<p class="bad">The last complete copy was {{ago .Status.LastOK}}: time for another.</p>{{end}}
+</section>
+{{with .Status}}
+<section class="card">
+  <h2>{{if eq .State "running"}}Copying now{{else if eq .State "done"}}The last copy{{else}}The last copy didn't finish{{end}}</h2>
+  <p>{{if eq .State "running"}}Started {{ago .Started}}. Leave the drive plugged in until it's done.{{else}}{{date .Finished}}{{if .Err}}: {{.Err}}{{end}}.{{end}}</p>
+  <table>
+    <thead><tr><th>Backups of</th><th>Copy</th></tr></thead>
+    <tbody>
+    {{range .Repos}}<tr{{if .Err}} class="bad"{{end}}><td>{{.Name}}</td><td>{{if .Done}}{{.Snapshots}} backup{{if ne .Snapshots 1}}s{{end}} on the drive{{else if .Err}}Failed: {{.Err}}{{else if eq $.OffCopy.Status.State "running"}}Waiting{{else}}Not copied{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{if ne .State "running"}}<p class="hint">The drive is locked again: you can unplug it.</p>{{end}}
+</section>
+{{end}}
+{{if .DrivesErr}}<p class="error">Couldn't list the drives: {{.DrivesErr}}</p>{{end}}
+{{if .Copies}}
+<section class="card">
+  <h2>Copy now</h2>
+  {{range .Copies}}
+  <form method="post" action="/backups/copy/start" class="row">
+    <input type="hidden" name="drive" value="{{.UUID}}">
+    <span><strong>{{if .Model}}{{.Model}}{{else}}{{.Path}}{{end}}</strong>, {{size .Size}}{{with $.OffCopy.LastOn .UUID}}{{if not .IsZero}}; last copied {{ago .}}{{end}}{{end}}</span>
+    <button type="submit"{{if $.OffCopy.Running}} disabled{{end}}>Copy to it</button>
+  </form>
+  {{end}}
+</section>
+{{else if not .Running}}
+<section class="card"><p>No offline copy drive is plugged in.{{if .Others}} Prepare one below.{{end}}</p></section>
+{{end}}
+{{if .Others}}
+<form method="post" action="/backups/copy/prepare" class="card">
+  <h2>Prepare a drive for offline copies</h2>
+  <fieldset class="choices">
+    <legend>The drive</legend>
+    {{range .Others}}
+    <label><input type="radio" name="device" value="{{.Path}}" required>
+      <span><strong>{{if .Model}}{{.Model}}{{else}}{{.Path}}{{end}}</strong>, {{size .Size}}{{if eq .State "data"}}. It has data on it: {{.Detail}}.{{end}}</span></label>
+    {{end}}
+  </fieldset>
+  <p class="hint">Choose one at least as big as the backups here, with room to grow. A drive powered over USB needs a
+  powered USB hub if the unit's own drive is powered over USB too.</p>
+  <label><input type="checkbox" name="erase" value="yes" required class="inline"> Erase everything on it</label>
+  <label for="key_suffix">The last 4 characters of the unit key</label>
+  <input id="key_suffix" name="key_suffix" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
+  <button type="submit">Erase and prepare it</button>
+</form>
+{{end}}
+{{end}}{{end}}

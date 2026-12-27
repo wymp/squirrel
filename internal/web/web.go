@@ -29,6 +29,7 @@ import (
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/metrics"
 	"github.com/wymp/squirrel/internal/notify"
+	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/restic"
@@ -116,6 +117,10 @@ type Server struct {
 	TargetSpace  func(id string) (target.Watched, bool)
 	// Certificate is the public certificate as last checked (task 0026); nil without one.
 	Certificate func() *caddy.CertState
+	// Copy starts offline copies and reports on them, and PrepareCopy makes a drive a copy drive (task 0038); nil
+	// turns them off.
+	Copy        *offcopy.Manager
+	PrepareCopy func(ctx context.Context, device, keySuffix string) (*storage.Drive, error)
 	// Restore browses the hub's backups and gets files back from them (task 0037); nil on units without backups.
 	Restore *restore.Manager
 }
@@ -156,6 +161,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	if s.SpaceHandler != nil {
 		mux.Handle("GET /restic/{account}/"+target.StatusPath, s.SpaceHandler)
 	}
+	mux.Handle("GET /backups/copy", s.requireLogin(http.HandlerFunc(s.copyPage)))
+	mux.Handle("POST /backups/copy/prepare", s.requireLogin(http.HandlerFunc(s.prepareCopyDrive)))
+	mux.Handle("POST /backups/copy/start", s.requireLogin(http.HandlerFunc(s.startCopy)))
 	mux.Handle("GET /backups/targets/{id}", s.requireLogin(http.HandlerFunc(s.hubTargetPage)))
 	mux.Handle("POST /backups/targets/{id}", s.requireLogin(http.HandlerFunc(s.saveHubTarget)))
 	mux.Handle("POST /backups/sets", s.requireLogin(http.HandlerFunc(s.addPathSet)))
@@ -214,7 +222,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices", "hubtarget"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices", "hubtarget", "offcopy"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":       func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy":      describePolicy,
@@ -452,6 +460,7 @@ type pageData struct {
 	Pairing      *devicesData
 	HubTarget    *hubTarget
 	Cert         *caddy.CertState
+	OffCopy      *copyData
 	// Storage.
 	Pool       *storage.Status
 	Drives     []storage.Drive

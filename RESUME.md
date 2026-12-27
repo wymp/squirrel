@@ -11,10 +11,10 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Next
 
-1. **First release (needs the author; they'll run the ceremony themselves):** run the key ceremony in
-   [docs/maintainers/apt-signing.md](docs/maintainers/apt-signing.md) and set the three Actions secrets. Then enable
-   GitHub Pages ("GitHub Actions" source) and tag `v0.1.0` (task [0067](<./plan/Phase 002/tasks/0067/task.md>)).
-   Until then the release workflow has never run for real.
+1. **First release:** the keys are made (master `0DBBFB03…42D2B843`, public half in `packaging/keyring/keys/`), the
+   three Actions secrets are set and Pages is on. Left: tag `v0.1.0` when the author says go, watch the release
+   workflow (it has never run for real), and check `https://wymp.github.io/squirrel/apt/` and `install.sh`
+   (task [0067](<./plan/Phase 002/tasks/0067/task.md>)).
 2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
    memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
@@ -24,8 +24,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 4. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
    **Add a device** alone (0030); a hub with real targets, their settings and space (0043); relaying (0041) behind a
    real router, with the Pi 3's throughput through the tunnel; the wizard's network step (0016, with 0015); a real
-   drive prepared and restarted (0020), SMART health (0024), the cipher benchmark (0023), and a certificate renewal
-   seen live (0026).
+   drive prepared and restarted (0020), an offline copy to a real USB drive (0038), SMART health (0024), the cipher
+   benchmark (0023), and a certificate renewal seen live (0026).
 
 ## Notes
 

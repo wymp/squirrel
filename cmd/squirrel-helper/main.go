@@ -21,6 +21,7 @@ import (
 
 	"github.com/wymp/squirrel/internal/helper"
 	"github.com/wymp/squirrel/internal/hostname"
+	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
@@ -44,6 +45,10 @@ Usage:
   squirrel-helper storage-up
         Bring the data pool online (squirrel-storage.service): unlock its drives with the key on the SD card, activate
         the volume group only if every drive is there, check the volume's marker, and mount it at /srv/squirrel/data.
+  squirrel-helper copy-attach [--job /var/lib/squirrel/copy-job/job.json]
+  squirrel-helper copy-detach
+        Unlock and mount the offline copy drive the job names at /srv/squirrel/copy, and unmount and lock it again
+        (squirrel-copy-drive.service, around a copy, task 0038).
   squirrel-helper rollback-check [--grace 15m] [--settle 5m]
         Check that the installed squirrel release works (squirrel-rollback.timer): the manager answers and no
         reconciler newly fails. One that still doesn't after the grace period is replaced by the last good release,
@@ -145,6 +150,35 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Println("storage: the data volume is mounted at", storage.DataRoot)
+		return nil
+	case "copy-attach":
+		fs := flag.NewFlagSet("copy-attach", flag.ContinueOnError)
+		jobFile := fs.String("job", offcopy.JobFile, "the copy's job file")
+		statusFile := fs.String("status", offcopy.StatusFile, "the copy's status file")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		job, err := offcopy.ReadJob(*jobFile)
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := pool().AttachCopy(ctx, job.Drive, 30*time.Second); err != nil {
+			if ctx.Err() == nil { // not stopped: the drive is missing or won't open
+				if werr := offcopy.AttachFailed(*statusFile, job.Drive, err, time.Now()); werr != nil {
+					fmt.Fprintln(os.Stderr, "copy:", werr)
+				}
+			}
+			return err
+		}
+		fmt.Println("copy: the copy drive is mounted at", storage.CopyRoot)
+		return nil
+	case "copy-detach":
+		if err := pool().DetachCopy(context.Background()); err != nil {
+			return err
+		}
+		fmt.Println("copy: the copy drive is locked and can be unplugged")
 		return nil
 	case "rollback-check":
 		// Run by squirrel-rollback.timer (task 0014): roll a new squirrel release back if it doesn't work.

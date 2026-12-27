@@ -1,0 +1,17 @@
+[Unit]
+Description=Squirrel: the offline copy drive, unlocked and mounted while a copy runs (task 0038)
+Documentation=https://github.com/wymp/squirrel
+# squirrel-copy.service requires this; once the copy has stopped, nothing needs it, so it stops and locks the drive
+# again, whether the copy worked or not. It's a unit of its own because the copy's sandbox (PrivateDevices=) closes
+# the devices to every process of that unit, "+" ones too.
+StopWhenUnneeded=yes
+After=squirrel-firstboot.service
+ConditionPathExists=/var/lib/squirrel/copy-job/job.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/squirrel-helper copy-attach
+# ExecStopPost, not ExecStop: it runs after a failed attach too, so nothing is left half open.
+ExecStopPost=/usr/sbin/squirrel-helper copy-detach
+TimeoutStartSec=2min

@@ -162,6 +162,10 @@
   {{if .Sources}}<form method="post" action="/backups/maintenance"><button type="submit" class="secondary-plain">Run maintenance now</button></form>{{end}}
 </section>
 <section class="card">
+  <h2>Offline copy</h2>
+  <p>Copy every backup here to a USB drive you keep unplugged: <a href="/backups/copy">Offline copy</a>.</p>
+</section>
+<section class="card">
   <h2>Add a computer</h2>
   <p class="hint">Any computer that runs <a href="https://restic.net/" rel="noreferrer">restic</a> can back up here:
   Linux, macOS or Windows. It gets its own repository and account, and a settings file to use.</p>

@@ -1,0 +1,41 @@
+[Unit]
+Description=Squirrel: copy the backup target's repositories to an offline copy drive (task 0038)
+Documentation=https://github.com/wymp/squirrel
+After=squirrel-firstboot.service
+Requires=squirrel-storage.service
+After=squirrel-storage.service
+RequiresMountsFor=/srv/squirrel/data
+# The drive: unlocked and mounted before the copy starts, locked again once it has stopped.
+Requires=squirrel-copy-drive.service
+After=squirrel-copy-drive.service
+# squirrel-manager writes the job (the drive, and every repository's password) and starts this service when the owner
+# asks for a copy. Starting it while it runs does nothing.
+ConditionPathExists=/var/lib/squirrel/copy-job/job.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/squirrel-manager copy
+# Maintenance's user, in rest-server's group, like maintenance: it reads the repositories directly on the drive (and
+# takes restic's locks in them), and owns the copies.
+User=squirrel-maint
+Group=squirrel-restic
+SupplementaryGroups=squirrel-maint
+TimeoutStartSec=2d
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/squirrel/identity -/var/lib/squirrel/manager -/var/lib/squirrel/syncthing -/var/lib/squirrel/caddy -/var/lib/squirrel/restic-auth -/var/lib/squirrel/backup-job -/var/lib/squirrel/maintenance-job
+ReadWritePaths=-/srv/squirrel/data/restic /srv/squirrel/copy /var/lib/squirrel/copy
+UMask=0007

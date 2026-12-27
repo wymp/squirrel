@@ -69,6 +69,34 @@ Or with the GitHub CLI:
   gh secret set APT_SIGNING_PASSPHRASE --repo wymp/squirrel
   gh secret set APT_SIGNING_SUBKEY --repo wymp/squirrel --body $sub
 EOF
+  cat > "$keydir/README.txt" <<EOF
+SQUIRREL APT SIGNING KEYS - keep offline; a second copy elsewhere; the printed revocation certificate apart
+=========================================================================================================
+
+The offline master key for squirrel's apt repository (github.com/wymp/squirrel). CI signs with a subkey only.
+  Master key:      $fpr
+  Signing subkey:  $sub
+The passphrase is in your password manager (it's also the APT_SIGNING_PASSPHRASE Actions secret).
+
+WHEN
+  Once a year: the "Signing keys" workflow fails (and GitHub emails you) 60 days before the subkey expires.
+               -> renew
+  The subkey leaked (a CI or secrets compromise).  -> rotate, then revoke the old subkey (see the guide)
+  Otherwise: never. Leave this stick in the drawer.
+
+HOW (a clone of the repository, this stick mounted)
+  KEYS=/media/<you>/<stick>/squirrel-keys
+  cd squirrel && git pull
+  scripts/apt-key-ceremony "\$KEYS" status        # what's here, and when it expires
+  scripts/apt-key-ceremony "\$KEYS" renew         # or: rotate
+  cat "\$KEYS/ci/README.txt"                      # set the secrets it lists, then:
+  rm -r "\$KEYS/ci"
+  git add packaging/keyring/keys && git commit && git push, then tag a release (units get the new key from it)
+  gpgconf --homedir "\$KEYS" --kill gpg-agent     # before unmounting
+  Copy this directory to the second stick too.
+
+The full guide: docs/maintainers/apt-signing.md in the repository.
+EOF
   echo
   echo "Public key:  packaging/keyring/keys/$fpr.asc (commit it; release a new keyring package)"
   echo "CI secrets:  $keydir/ci/ (see README.txt there)"

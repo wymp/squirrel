@@ -15,6 +15,7 @@ import (
 	"github.com/wymp/squirrel/internal/config"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
+	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
@@ -55,7 +56,9 @@ type Sources struct {
 	TargetSpace func(id string) (target.Watched, bool)
 	// Certificate is the public HTTPS certificate as last checked; nil without a public name.
 	Certificate func() *caddy.CertState
-	Now         func() time.Time
+	// Copy is the latest offline copy's status (task 0038).
+	Copy func() (*offcopy.Status, error)
+	Now  func() time.Time
 }
 
 // Current returns the problems as they stand.
@@ -230,6 +233,21 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 		}
 	}
 
+	// Offline copies (task 0038): once the owner makes them, a reminder when the last complete one gets old, and the
+	// last one failing.
+	if doc.Capabilities.BackupTarget && s.Copy != nil {
+		if st, _ := s.Copy(); st != nil {
+			switch {
+			case st.State == offcopy.Failed:
+				add(notify.Alert{Key: "copy", Title: "The offline copy didn't finish", Message: fmt.Sprintf(
+					"%s. Plug the copy drive in again and copy to it (Backups → Offline copy).", sentence(st.Err))})
+			case !st.LastOK.IsZero() && now.Sub(st.LastOK) > offcopy.RemindDays*24*time.Hour:
+				add(notify.Alert{Key: "copy", Title: "Time for an offline copy", Message: fmt.Sprintf(
+					"The last offline copy was %s ago. Plug the copy drive in and copy to it (Backups → Offline copy).", ago(now.Sub(st.LastOK)))})
+			}
+		}
+	}
+
 	// Automatic updates (task 0014): not checked for a week, or the last run failed.
 	if s.Updates != nil {
 		if u := s.Updates(); u != nil {
@@ -346,6 +364,14 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 }
 
 func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// sentence capitalizes s's first letter, for a message that starts a sentence.
+func sentence(s string) string {
 	if s == "" {
 		return s
 	}

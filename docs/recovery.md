@@ -40,3 +40,19 @@ LVM to (`vgchange --activate y --activationmode degraded squirrel`), which is fo
 carrying on.
 
 **Two pools on one computer** (two units' drives) both use the volume-group name `squirrel`: open one at a time.
+
+Opening an offline copy drive
+----------------------------------------------------------------------------
+
+A drive made under **Backups → Offline copy** opens with the same unit key, but holds a plain filesystem rather than
+a pool:
+
+```sh
+squirrel-provision drive-key | sudo cryptsetup open --key-file=- /dev/sdb squirrel-copy
+sudo mkdir -p /mnt/copy
+sudo mount -o ro /dev/mapper/squirrel-copy /mnt/copy
+```
+
+Each repository is under `/mnt/copy/restic/<source>` and opens with restic and the same password as the repository
+it was copied from (for example `restic -r /mnt/copy/restic/this-unit snapshots`). Close it with
+`sudo umount /mnt/copy && sudo cryptsetup close squirrel-copy`.

@@ -157,6 +157,14 @@ func Ops(env *Env) []Op {
 			}
 			return env.Storage.Prepare(ctx, a.Device, string(b.UnitID), k.DriveKey())
 		}),
+		// An offline copy drive (task 0038), encrypted with the same key: erasing it asks for the key's characters too.
+		Define("copy.prepare", true, func(ctx context.Context, a *PrepareArgs) (any, error) {
+			b, k, err := checkKeySuffix(env, a.KeySuffix)
+			if err != nil {
+				return nil, err
+			}
+			return env.Storage.PrepareCopy(ctx, a.Device, string(b.UnitID), k.DriveKey())
+		}),
 		// Adding a drive to the pool (task 0058): more space, or a mirror. It erases the drive, so it asks for the
 		// key's characters too.
 		Define("storage.add", true, func(ctx context.Context, a *AddArgs) (any, error) {

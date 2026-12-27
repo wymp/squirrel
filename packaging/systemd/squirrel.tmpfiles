@@ -15,6 +15,13 @@ d /var/lib/squirrel/backup 2750 squirrel-backup squirrel -
 d /var/lib/squirrel/maintenance-job 2750 squirrel squirrel-maint -
 # Maintenance's state and restic cache; setgid, so the manager's group reads the state.
 d /var/lib/squirrel/maintenance 2750 squirrel-maint squirrel -
+# The manager writes an offline copy's job (the drive, and every repository's password) here, for the copy service's
+# group; the copy's status and restic cache go in copy, which the manager's group reads (task 0038).
+d /var/lib/squirrel/copy-job 2750 squirrel squirrel-maint -
+d /var/lib/squirrel/copy 2750 squirrel-maint squirrel -
+# Where the offline copy drive is mounted while a copy runs.
+d /srv/squirrel 0755 root root -
+d /srv/squirrel/copy 0755 root root -
 # The manager writes a restore job (one target's secrets) here; Syncthing's group may delete it, which the restore
 # service does once it has read it (task 0037).
 d /var/lib/squirrel/restore-job 2770 squirrel squirrel-syncthing -

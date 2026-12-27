@@ -24,7 +24,7 @@ const Helper = "/usr/sbin/squirrel-helper"
 // ResetServices are stopped before their state goes; the manager starts what the fresh configuration needs.
 var ResetServices = []string{
 	"squirrel-manager.service", "squirrel-syncthing.service", "squirrel-caddy.service", "squirrel-rest-server.service",
-	"squirrel-backup.service", "squirrel-maintenance.service", "squirrel-restore.service",
+	"squirrel-backup.service", "squirrel-maintenance.service", "squirrel-restore.service", "squirrel-copy.service",
 }
 
 // ResetDirs are the directories under /var/lib/squirrel whose contents a reset removes: the manager's configuration
@@ -32,7 +32,7 @@ var ResetServices = []string{
 // key), caddy (its certificates), unit.json (public facts) or rollback.json (which releases failed).
 var ResetDirs = []string{
 	"manager", "syncthing", "caddy-config", "restic-auth", "backup-job", "backup", "maintenance-job", "maintenance",
-	"restore-job", "restore",
+	"restore-job", "restore", "copy-job", "copy",
 }
 
 // ResetDelay is how long a reset waits before stopping the manager, so the manager's answer to the owner ("The unit

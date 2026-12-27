@@ -308,6 +308,9 @@ func (d *Document) ServedSources() []Source {
 }
 
 // KeptSources are all the sources with a repository here, revoked ones included, and the unit itself.
+// ValidSourceID reports whether id is a source's ID (its rest-server account and repository directory).
+func ValidSourceID(id string) bool { return sourceID.MatchString(id) }
+
 func (d *Document) KeptSources() []Source {
 	out := append([]Source(nil), d.Target.Sources...)
 	if d.HasSelfSource() {

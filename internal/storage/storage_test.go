@@ -66,7 +66,16 @@ func testPool(t *testing.T, f *fakeRun) *Pool {
 }
 
 func TestList(t *testing.T) {
-	f := &fakeRun{answer: func(string) (string, error) { return lsblkJSON, nil }}
+	// lsblk sees the loop device as blank (no udev data); blkid, reading the drive, finds a copy drive on it.
+	f := &fakeRun{answer: func(cmd string) (string, error) {
+		switch {
+		case cmd == Blkid+" --probe --output export -- /dev/loop0":
+			return "DEVNAME=/dev/loop0\nUUID=0f0e0d0c-0b0a-4908-8706-050403020100\nLABEL=squirrel-copy-squirrel-0a1b2c3d\nTYPE=crypto_LUKS\n", nil
+		case strings.HasPrefix(cmd, Blkid):
+			return "", errors.New("exit status 2")
+		}
+		return lsblkJSON, nil
+	}}
 	p := testPool(t, f)
 	drives, err := p.List(context.Background())
 	if err != nil {
@@ -98,8 +107,8 @@ func TestList(t *testing.T) {
 	}
 	p.AllowLoop = true
 	drives, _ = p.List(context.Background())
-	if drives[len(drives)-1].Path != "/dev/loop0" {
-		t.Error("loop devices aren't offered when allowed")
+	if d := drives[len(drives)-1]; d.Path != "/dev/loop0" || d.State != DriveCopy || d.UUID != "0f0e0d0c-0b0a-4908-8706-050403020100" {
+		t.Errorf("loop devices aren't offered when allowed, or the copy drive on one isn't seen: %+v", d)
 	}
 }
 
