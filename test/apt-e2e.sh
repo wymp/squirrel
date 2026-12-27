@@ -262,7 +262,7 @@ fi
 [ "$(as_hub 'snapshots --json --tag squirrel-set:old' | grep -o '"id"' | wc -l)" = 1 ] || fail "the old set's snapshots weren't removed"
 [ -n "$(out "find /srv/squirrel/data/restic/$hubsrc -user squirrel-maint -type f | head -1")" ] || fail "the prune wrote nothing as squirrel-maint"
 # What maintenance wrote stays readable to rest-server: the whole repository checks out through it, and backs up.
-as_hub "check --read-data" >/dev/null || fail "the repository doesn't check out through rest-server after maintenance"
+as_hub "check --read-data --retry-lock 2m" >/dev/null || fail "the repository doesn't check out through rest-server after maintenance"
 as_hub "backup --quiet --host $id --tag squirrel-set:old /root/old" >/dev/null || fail "backing up after maintenance failed"
 in_unit 'test -s /var/lib/squirrel/maintenance-job/job.json' || fail "no maintenance job"
 if in_unit 'runuser -u squirrel-restic -- cat /var/lib/squirrel/maintenance-job/job.json' >/dev/null 2>&1; then
@@ -386,7 +386,7 @@ in_unit 'test -s /srv/squirrel/data/.squirrel-volume && test -s /srv/squirrel/da
   || fail "what was in the data directory didn't move onto the drive"
 for _ in $(seq 30); do [ "$(out 'systemctl is-active squirrel-syncthing squirrel-rest-server' | sort -u)" = active ] && break; sleep 1; done
 [ "$(out 'systemctl is-active squirrel-syncthing squirrel-rest-server' | sort -u)" = active ] || fail "the services didn't come back"
-as_hub "check" >/dev/null || fail "the hub's repository doesn't check out on the drive"
+as_hub "check --retry-lock 2m" >/dev/null || fail "the hub's repository doesn't check out on the drive"
 # Pull the drive: the volume stays offline, the services that use it stop, and nothing writes to the SD card.
 # shellcheck disable=SC2016 # expands inside the unit
 in_unit 'systemctl stop squirrel-storage squirrel-syncthing squirrel-rest-server && umount /srv/squirrel/data && export DM_DISABLE_UDEV=1 &&
