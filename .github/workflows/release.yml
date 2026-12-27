@@ -102,7 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,name \
-            --jq '.[] | select(.isDraft | not) | [.tagName, .isPrerelease, .publishedAt, .name] | @tsv' > releases.tsv
+            --jq '.[] | select(.isDraft | not) | select(.tagName | startswith("v")) | [.tagName, .isPrerelease, .publishedAt, .name] | @tsv' > releases.tsv
           if [ ! -s releases.tsv ]; then
             echo "::notice::No releases yet; nothing to publish."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -150,6 +150,7 @@ jobs:
         if: steps.choose.outputs.skip != 'true'
         env:
           SIGNING_KEY: ${{ secrets.APT_SIGNING_SUBKEY }}!
+          GH_TOKEN: ${{ github.token }}
         run: |
           # testing first: it holds the newest builds, and the first copy of a file name wins.
           scripts/apt-repo site/apt testing=debs/testing stable=debs/stable
@@ -158,6 +159,13 @@ jobs:
           gpg --homedir "$h" --batch --armor --export > site/apt/squirrel-archive-keyring.asc
           cp scripts/install.sh site/install.sh
           cp docs/site/index.html site/index.html
+          # Raspberry Pi Imager's list, offering the newest image (task 0009), if there is one.
+          img="$(gh release list --limit 50 --json tagName,isDraft --jq '[.[] | select(.isDraft | not) | select(.tagName | startswith("image-")) | .tagName][0] // ""')"
+          if [ -n "$img" ] && gh release download "$img" --pattern image.json --dir "$RUNNER_TEMP/img"; then
+            file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["file"])' "$RUNNER_TEMP/img/image.json")"
+            python3 -I scripts/image-entry.py list "$RUNNER_TEMP/img/image.json" \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$img/$file" > site/imager.json
+          fi
           rm -f "$RUNNER_TEMP/passphrase"
       - uses: actions/upload-pages-artifact@v4
         if: steps.choose.outputs.skip != 'true'

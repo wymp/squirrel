@@ -33,7 +33,12 @@ else
 fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
+fi
+# Enabled even when systemd isn't running (an image built in a chroot, task 0009): the units start on first boot.
+if command -v systemctl >/dev/null 2>&1; then
   systemctl enable squirrel-firstboot.service squirrel-helper.socket squirrel-manager.service squirrel-storage.service squirrel-firewall.service squirrel-rollback.timer >/dev/null
+fi
+if [ -d /run/systemd/system ]; then
   # On upgrades, restart what's running so the new version and unit files take effect (first boot is a one-shot; it
   # runs once per boot). The manager turns Syncthing and Caddy on and off; this only restarts them if they're running.
   if [ "$1" = "configure" ] && [ -n "$2" ]; then

@@ -1,6 +1,6 @@
 # 0003 - Spike: choose the image builder
 
-**Status:** Not started  
+**Status:** Decided (S30); the proof of concept boots on hardware with 0009  
 **Phase:** Phase 001 - Foundations and spikes
 
 ## Goal
@@ -19,3 +19,8 @@ identity generation ([0010 - Unit identity on first boot](<../../../Phase 002/ta
 
 ## Done when
 A decision with reasoning is recorded in [`docs/decisions.md`](<../../../../docs/decisions.md>), and a proof-of-concept image boots on a Pi 3 and a Pi 4.
+
+## Outcome (2026-12-27)
+None of the three: the published Raspberry Pi OS Lite image with squirrel installed in a chroot (decision S30). It is
+"stock plus `apt install squirrel`" by construction, tracking upstream is a download, and the base's first-boot steps
+are untouched. The build is `scripts/build-image.sh`; see [0009](<../../../Phase 002/tasks/0009/task.md>).

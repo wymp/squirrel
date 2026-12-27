@@ -56,8 +56,10 @@ machines and from another of the owner's hubs.
 The manager and helper are written in Go (S24).
 
 **An open system (S22).** A unit is a stock Raspberry Pi OS Lite install with squirrel's packages added, from
-squirrel's signed apt repository (S27). The ready-made image is exactly that, pre-assembled, and self-builders can
-install the packages onto an existing Raspberry Pi OS instead. Owners can install and run their own software and
+squirrel's signed apt repository (S27). The ready-made image is exactly that, pre-assembled: the published Raspberry
+Pi OS Lite with `install.sh` run in a chroot and SSH on, rebuilt by CI whenever either side releases, and offered to
+Raspberry Pi Imager through `imager.json` on the Pages site (S30). Self-builders can install the packages onto an
+existing Raspberry Pi OS instead. Owners can install and run their own software and
 change the system; squirrel manages only what it owns (its packages, services, users, `/etc/squirrel/`,
 `/var/lib/squirrel/`, `/srv/squirrel/`, and drop-in files such as its own nftables table), and keeps updating.
 

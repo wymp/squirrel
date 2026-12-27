@@ -16,8 +16,11 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    0004's Pi 3 numbers, 0007's memory check (the Pi 3 as a target: restic's memory during a prune), 0008, and 0023's
    cipher benchmark; then the "done when" runs of 0067 and 0014 on real Raspberry Pi OS Lite, including the `.local`
    alias on a renamed Pi (0010) and a port scan in each mode (0013).
-2. **The image (0009):** stock Raspberry Pi OS Lite plus squirrel, rebuilt by a CI workflow as upstream releases, SSH
-   on, with Imager's own customization (Wi-Fi, SSH keys) still working. It closes 0010.
+2. **The image (0009, S30):** `scripts/build-image.sh` and `.github/workflows/image.yml` exist; the first CI build
+   publishes `image-<version>-<base date>` and Pages' `imager.json`. Run the Image workflow once the postinst that
+   enables units in a chroot is in a stable release (0.1.0's isn't, so an image of it fails its own check), then boot
+   it on the Pi 3 and Pi 4 with and without Imager's settings, and turn on the workflow's daily schedule. It closes
+   0010.
 3. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
    **Add a device** alone (0030); a hub with real targets, their settings and space (0043); relaying (0041) behind a
    real router, with the Pi 3's throughput through the tunnel; the wizard's network step (0016, with 0015); a real

@@ -481,12 +481,32 @@ security-sensitive appliance, for little gain on these pages.
 **History:**
 - 2026-12-25: proposed with task 0027.
 
+## S30: The image is the published Raspberry Pi OS Lite with squirrel installed in a chroot (Proposed)
+
+`scripts/build-image.sh` takes the newest Raspberry Pi OS Lite (64-bit) from Raspberry Pi Imager's own list, checks
+it against the published checksum, grows its root partition, and in a chroot runs the same `install.sh` an owner runs
+(S22), then turns SSH on. Nothing starts during the build, and the build fails if the image would hold a unit
+identity, a unit card or SSH host keys. A daily workflow on an arm64 runner (`.github/workflows/image.yml`) builds a
+new image when Raspberry Pi publishes a new base or a squirrel release reaches stable; each image is its own GitHub
+release, and the Pages site's `imager.json` offers the newest to Raspberry Pi Imager with the base's `init_format`,
+so Imager's own settings (user, SSH key, Wi-Fi, through cloud-init) work as on the stock image.
+
+**Why:** the image is exactly "stock Raspberry Pi OS plus `apt install squirrel`" (S22) by construction, not a
+rebuild that resembles it; tracking upstream is a download, not a pipeline to keep in step with Raspberry Pi's; and
+the base's first-boot steps (resizing, cloud-init, host keys) are untouched because nothing of them is rebuilt.
+
+**Rejected:** `rpi-image-gen` and `pi-gen` (they build a different image from scratch, however close, and need their
+configuration kept in step with each Raspberry Pi OS release); the stock image plus a first-boot installer (needs a
+network on first boot, and the owner sees a stock unit until it finishes).
+
+**History:**
+- 2026-12-27: proposed with task 0009, answering O2 (spike 0003); the author asked for an image CI keeps current.
+
 ---
 
 ## Open questions
 
 | # | Question | Notes | Resolved by |
 |---|---|---|---|
-| O2 | Which image builder? | Less critical since S22: the image is stock Raspberry Pi OS plus squirrel's packages. `rpi-image-gen` (official, newer), `pi-gen`, or a stock image plus a first-boot installer | plan task 0003 |
 | O9 | How long are Pi 3 units supported? | Slow but adequate for backups; no AES instructions, so encryption (S26) costs CPU | plan task 0008 |
 | O10 | Should there be a client helper for restic sources? | Plain restic plus an environment file works everywhere (S18). A small helper (install, schedule, report to the target) would be friendlier | plan task 0062 |
