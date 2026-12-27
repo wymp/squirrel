@@ -15,8 +15,8 @@ func replaceAnswers(present map[string]bool, more map[string]string) func(string
 				return out, nil
 			}
 		}
-		if strings.HasPrefix(cmd, Blkid+" --uuid ") {
-			uuid := strings.TrimPrefix(cmd, Blkid+" --uuid ")
+		if strings.HasPrefix(cmd, Blkid+" --cache-file /dev/null --uuid ") {
+			uuid := strings.TrimPrefix(cmd, Blkid+" --cache-file /dev/null --uuid ")
 			if present[uuid] {
 				return "/dev/" + uuid + "\n", nil
 			}

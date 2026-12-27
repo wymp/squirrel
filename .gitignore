@@ -25,3 +25,7 @@ node_modules/
 # Local build output and caches
 /bin/
 /.cache/
+
+# Binaries from a bare `go build ./cmd/...` at the top.
+/squirrel-helper
+/squirrel-manager

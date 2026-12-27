@@ -105,6 +105,8 @@ in_unit 'mount --make-rshared /'
 step "the owner's own changes"
 in_unit 'mkdir -p /boot/firmware && apt-get update -qq && apt-get install -y -qq nano >/dev/null 2>&1' || fail "couldn't install the owner's package"
 in_unit 'echo "# the owner was here" >> /etc/nanorc'
+# As if avahi were installed (Raspberry Pi OS has it; its daemon isn't here), with a line of the owner's own.
+in_unit 'mkdir -p /etc/avahi && echo "192.168.1.5 printer.local" > /etc/avahi/hosts'
 
 step "install"
 in_unit 'SQUIRREL_APT_URL=http://repo/apt/ sh /install.sh' > "$tmp/install.log" 2>&1 || { cat "$tmp/install.log"; fail "the installer failed"; }
@@ -120,6 +122,23 @@ grep -q 'permission denied' <<<"$(in_unit 'runuser -u nobody -- squirrel-helper 
   || fail "another user reached the helper"
 echo "ok: 0.1.0 installed, manager up, unit card written, helper answers only the manager"
 
+step "squirrel's firewall table: its own ports only; the unit's name published beside the owner's"
+for _ in $(seq 30); do grep -q 'tcp dport 22000 drop' <<<"$(out 'nft list table inet squirrel')" && break; sleep 1; done
+rules="$(out 'nft list table inet squirrel')"
+if ! { grep -q 'policy accept' <<<"$rules" && grep -q '8384' <<<"$rules" && grep -q 'tcp dport 22000 drop' <<<"$rules"; }; then
+  echo "$rules"; fail "squirrel's table isn't loaded as a target's"
+fi
+grep -qx enabled <<<"$(out 'systemctl is-enabled squirrel-firewall.service')" || fail "the firewall's boot unit isn't enabled"
+in_unit 'nft delete table inet squirrel && systemctl restart squirrel-firewall.service'
+grep -q '8384' <<<"$(out 'nft list table inet squirrel')" || fail "the boot unit didn't load squirrel's table"
+uid="$(out 'sed -n "s/.*\"unit_id\": \"\([^\"]*\)\".*/\1/p" /var/lib/squirrel/unit.json')"
+for _ in $(seq 30); do grep -q " $uid.local\$" <<<"$(out 'cat /etc/avahi/hosts')" && break; sleep 1; done
+hosts="$(out 'cat /etc/avahi/hosts')"
+if ! { grep -q " $uid.local\$" <<<"$hosts" && grep -qx '192.168.1.5 printer.local' <<<"$hosts"; }; then
+  echo "$hosts"; fail "the unit's name isn't published beside the owner's (hostname $(out hostname))"
+fi
+echo "ok: squirrel's table holds only its own ports and comes back at boot; $uid.local is published, the owner's line kept"
+
 step "becoming a sync hub starts Syncthing with the unit's identity"
 in_unit 'mkdir -p /srv/squirrel/data && systemctl stop squirrel-manager &&
   sed -i "s/\"sync_hub\": false/\"sync_hub\": true/" /var/lib/squirrel/manager/config.json &&
@@ -132,7 +151,9 @@ grep -qF "$device" <<<"$(out 'curl -fs -H "X-API-Key: $(sed -n "s/^STGUIAPIKEY=/
   || fail "Syncthing doesn't have the unit's device ID ($device)"
 grep -qx 403 <<<"$(out 'curl -s -o /dev/null -w "%{http_code}" 127.0.0.1:8384/rest/config/options')" \
   || fail "Syncthing's API answered without the key"
-echo "ok: Syncthing runs as the hub, with the unit's device ID, and refuses requests without the key"
+for _ in $(seq 30); do grep -q '22000' <<<"$(out 'nft list table inet squirrel')" || break; sleep 1; done
+grep -q '22000' <<<"$(out 'nft list table inet squirrel')" && fail "a hub's firewall table still closes Syncthing's ports"
+echo "ok: Syncthing runs as the hub, with the unit's device ID, and refuses requests without the key; its ports open"
 
 step "Caddy: HTTPS on the LAN name, Syncthing's GUI behind the dashboard's login"
 for _ in $(seq 20); do grep -qx active <<<"$(out 'systemctl is-active squirrel-caddy')" && break; sleep 1; done
@@ -481,6 +502,52 @@ in_unit "! test -e /dev/mapper/squirrel-copy" || fail "the copy drive was left o
 in_unit "losetup -d $devc"
 echo "ok: an offline copy holds every repository, and the drive is locked when it's done"
 
+step "a new unit key: the drives re-keyed, the new card on the SD card, the old card opening nothing"
+uk_page() { page /settings/unit-key; }
+unit_key() { out "sed -n 's/.*\"unit_key\": *\"\([A-Z0-9-]*\)\".*/\1/p' /var/lib/squirrel/identity/bundle.json"; }
+grep -q "Your card is still on the SD card" <<<"$(uk_page)" || { uk_page | sed -n '/<main/,/<\/main>/p'; fail "the page doesn't say the card is on the SD card"; }
+old_key="$(unit_key)"
+rotated="$(via "--max-time 300 -d key_suffix=$suffix -d confirm=yes https://$id.local/settings/unit-key/rotate")"
+grep -q "^303 .*/settings/unit-key?rotated=1$" <<<"$rotated" \
+  || { echo "$rotated"; out 'journalctl -u squirrel-helper -n 20'; fail "rotating the unit key failed"; }
+new_key="$(unit_key)"
+[ -n "$new_key" ] && [ "$new_key" != "$old_key" ] || fail "the unit key didn't change"
+in_unit "grep -q '$new_key' /boot/firmware/squirrel-card.txt" || fail "the new card isn't on the boot partition"
+grep -q "Your new card is on the SD card" <<<"$(page '/settings/unit-key?rotated=1')" || fail "the page doesn't point to the new card"
+# Every pool drive opens with the new key, and not with the old one.
+# shellcheck disable=SC2016 # expands inside the unit
+members="$(out 'for u in $(sed -n "s/.*\"uuid\": \"\([^\"]*\)\".*/\1/p" /var/lib/squirrel/identity/storage.json); do blkid --uuid "$u"; done')"
+[ -n "$members" ] || fail "no pool drives found"
+for d in $members; do
+  in_unit "cryptsetup open --test-passphrase --key-file /var/lib/squirrel/identity/drive.key $d" || fail "$d doesn't open with the new key"
+  if in_unit "cryptsetup open --test-passphrase --key-file /var/lib/squirrel/identity/drive.key.previous $d" 2>/dev/null; then fail "$d still opens with the old key"; fi
+done
+in_unit 'test -s /srv/squirrel/data/sync/Docs/doc1.txt' || fail "the data isn't there after the rotation"
+# The offline copy drive, unplugged during the rotation, takes the new key when it's next attached.
+devc="$(attach drivecopy 300M)"
+[ -n "$devc" ] || fail "couldn't plug the copy drive in"
+in_unit 'squirrel-helper copy-attach && squirrel-helper copy-detach' >/dev/null || fail "the copy drive didn't open after the rotation"
+in_unit "cryptsetup open --test-passphrase --key-file /var/lib/squirrel/identity/drive.key $devc" || fail "the copy drive wasn't re-keyed"
+if in_unit "cryptsetup open --test-passphrase --key-file /var/lib/squirrel/identity/drive.key.previous $devc" 2>/dev/null; then fail "the copy drive still opens with the old key"; fi
+in_unit "losetup -d $devc"
+# The new card's characters remove it from the SD card; from here on the tests use the new card.
+suffix="${new_key: -4}"
+setup_code="$(out 'sed -n "s/^Setup code:[[:space:]]*//p" /boot/firmware/squirrel-card.txt')"
+grep -q "^303" <<<"$(via "-d key_suffix=$suffix https://$id.local/settings/unit-key/card")" || fail "couldn't remove the new card from the SD card"
+in_unit 'test ! -e /boot/firmware/squirrel-card.html && test ! -e /boot/firmware/squirrel-card.txt' || fail "the card is still on the boot partition"
+echo "ok: a new unit key re-keys the drives (an offline copy drive when it's next attached) and leaves its card on the SD card until the owner has it"
+
+step "SSH: a key added in the dashboard logs the owner's user in"
+# The owner's login user, as Raspberry Pi Imager makes it.
+in_unit 'id owner >/dev/null 2>&1 || useradd --create-home --uid 1000 --shell /bin/bash owner' || fail "couldn't make the owner's user"
+pub="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOSxTIqgIcaHYb3T+L6h4jS2695YHn9fAXXyYn81N5su owner@laptop"
+grep -q "^303" <<<"$(via "--data-urlencode 'key=$pub' https://$id.local/settings/ssh/keys")" \
+  || { out 'journalctl -u squirrel-helper -n 20'; fail "couldn't add an SSH key"; }
+[ "$(out 'cat /home/owner/.ssh/authorized_keys')" = "$pub" ] || fail "the key isn't in the owner's authorized_keys"
+[ "$(out 'stat -c "%U %a" /home/owner/.ssh /home/owner/.ssh/authorized_keys' | tr '\n' ' ')" = "owner 700 owner 600 " ] || fail "the owner's ~/.ssh has the wrong owner or mode"
+grep -q "owner@laptop" <<<"$(page /settings/ssh)" || fail "the SSH page doesn't list the key"
+echo "ok: a key added in the dashboard goes into the owner's authorized_keys, theirs alone"
+
 step "notifications: a webhook set up in the dashboard gets the test message"
 # A webhook receiver next to the repository (the python image has what it takes).
 docker exec -d "$web" python -c '
@@ -577,6 +644,18 @@ for _ in $(seq 20); do
 done
 grep -q "0.3.0 didn't work on this unit" <<<"$page" || { echo "$page"; fail "the rollback isn't shown"; }
 echo "ok: a release whose manager doesn't start is replaced by the last good one, and isn't installed again"
+
+step "a lost card and a forgotten password: a new password left on the boot partition"
+in_unit "printf 'a new password from the card\r\n' > /boot/firmware/squirrel-reset-password.txt"
+# What a restart does: the helper's boot step, then the manager.
+in_unit 'systemctl restart squirrel-firstboot && systemctl restart squirrel-manager' || fail "couldn't restart the unit's services"
+for _ in $(seq 30); do grep -q '"version"' <<<"$(out 'curl -fs 127.0.0.1:8080/healthz')" && break; sleep 1; done
+in_unit 'test ! -e /boot/firmware/squirrel-reset-password.txt' || fail "the password file is still on the boot partition"
+in_unit 'test ! -e /var/lib/squirrel/manager/password-reset.json' || fail "the manager didn't take the new password"
+grep -q "^200" <<<"$(via "https://$id.local/backups")" && fail "a session survived the reset"
+grep -q "^303" <<<"$(via "-d secret=a+new+password+from+the+card https://$id.local/login")" \
+  || { out 'journalctl -u squirrel-firstboot -u squirrel-manager -n 20'; fail "the password from the boot partition doesn't log in"; }
+echo "ok: a password left on the boot partition becomes the admin password, ends every session, and is erased"
 
 step "a factory reset: back to setup mode with the data kept, then with it erased"
 # The unit is a hub and a target with a pool, folders, sources and backups (task 0018).

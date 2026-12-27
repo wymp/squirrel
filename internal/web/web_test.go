@@ -873,8 +873,12 @@ func TestSetupWizard(t *testing.T) {
 	}
 	rev := func() string { return strconv.FormatInt(tt.srv.Config.Get().Revision, 10) }
 	w := tt.do(post("/setup/role", url.Values{"revision": {rev()}, "role": {"target"}}, sess))
-	if caps := tt.srv.Config.Get().Capabilities; w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup?step=drive" || caps.SyncHub || !caps.BackupTarget {
+	if caps := tt.srv.Config.Get().Capabilities; w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup?step=ssh" || caps.SyncHub || !caps.BackupTarget {
 		t.Fatalf("role: %d %s %+v", w.Code, w.Header().Get("Location"), caps)
+	}
+	// Without the helper's SSH operations, the SSH step goes straight on to the drive.
+	if w := tt.do(req{method: "GET", path: "/setup?step=ssh", cookie: sess}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup?step=drive" {
+		t.Errorf("ssh step without the helper: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	// Without the helper's storage, the drive step says so and goes on to the target's hub.
 	if page := get("/setup?step=drive"); !strings.Contains(page, "manage drives") || !strings.Contains(page, `href="/setup?step=pair"`) {
@@ -901,7 +905,7 @@ func TestSetupWizard(t *testing.T) {
 
 	// A hub: the public step's errors stay in the wizard, and saving goes on to the summary; next can't leave it.
 	w = tt.do(post("/setup/role", url.Values{"revision": {rev()}, "role": {"both"}}, sess))
-	if w.Header().Get("Location") != "/setup?step=drive" || !strings.Contains(get("/setup?step=drive"), `href="/setup?step=public"`) {
+	if w.Header().Get("Location") != "/setup?step=ssh" || !strings.Contains(get("/setup?step=drive"), `href="/setup?step=public"`) {
 		t.Fatalf("role both: %s", w.Header().Get("Location"))
 	}
 	w = tt.do(post("/settings/public", url.Values{"revision": {rev()}, "duckdns": {"home"}, "next": {"/setup?step=done"}}, sess))

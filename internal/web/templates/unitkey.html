@@ -1,0 +1,46 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+{{with .UnitKey}}
+<section class="card narrow">
+  <h1>Unit key</h1>
+  <p>The unit key is inside your unit card. It unlocks this unit's drives (on any Linux computer, if the unit dies),
+  and the setup code on the card comes from it. This unit holds it too, so its drives unlock on their own when it
+  starts; the dashboard never sees it.</p>
+</section>
+
+{{if .CardOnBoot}}
+<section class="card narrow bad">
+  <h2>{{if .Rotated}}Your new card is on the SD card{{else}}Your card is still on the SD card{{end}}</h2>
+  <p>The files <code>squirrel-card.html</code> and <code>squirrel-card.txt</code> are on the SD card's boot partition,
+  which any computer can read{{if .Rotated}}. Get them now: take the SD card out and open it on a computer, or copy
+  them over SSH from <code>/boot/firmware/</code>{{end}}. Print the card or save it somewhere safe, then remove it from
+  the SD card here: until you do, anyone who reads the SD card can read your drives.</p>
+  <form method="post" action="/settings/unit-key/card">
+    <label for="card_suffix">The last 4 characters of the unit key, from the {{if .Rotated}}new {{end}}card</label>
+    <input id="card_suffix" name="key_suffix" autocomplete="off" maxlength="9" required>
+    <button type="submit">I have the card: remove it from the SD card</button>
+  </form>
+</section>
+{{else if .CardErr}}
+<section class="card narrow"><p class="bad">Couldn't check the SD card for the card: {{.CardErr}}</p></section>
+{{end}}
+
+<section class="card narrow">
+  <h2>Make a new unit key</h2>
+  <p>For when the card may have been seen by someone else, or it's lost: the unit makes a new key, locks its drives
+  with it, and leaves the new card on the SD card for you. The old card then opens nothing, and its setup code stops
+  working.</p>
+  <ul class="hint">
+    <li>{{if $.Pool}}Every drive in the pool has to be connected.{{else}}This unit has no drive yet: only the card changes.{{end}}</li>
+    <li>An offline copy drive takes the new key the next time it's plugged in; until then the old card still opens it.</li>
+    <li>Nothing else changes: Syncthing's device ID, your devices, backups and paired units stay as they are.</li>
+  </ul>
+  <form method="post" action="/settings/unit-key/rotate">
+    <label for="rotate_suffix">The last 4 characters of the current unit key</label>
+    <input id="rotate_suffix" name="key_suffix" autocomplete="off" maxlength="9" required>
+    <label><input type="checkbox" name="confirm" value="yes" class="inline" required> Yes, the old card stops working</label>
+    <button type="submit" class="danger">Make a new unit key</button>
+  </form>
+</section>
+{{end}}
+{{end}}

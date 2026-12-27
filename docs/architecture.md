@@ -86,13 +86,16 @@ On first boot, each unit:
 - moves the bundle from the boot partition into root-only storage, and erases it there. **If there is no bundle**
   (a self-builder who skipped provisioning), it generates one and writes the card (HTML) and the setup code (plain
   text) to the boot partition, readable from any computer;
-- sets its hostname from the unit ID and regenerates SSH host keys;
+- sets its hostname from the unit ID (unless the owner already named it, in which case the manager's `mdns` reconciler
+  publishes `squirrel-xxxxxxxx.local` as an alias through avahi's hosts file, so the name on the card always answers)
+  and regenerates SSH host keys;
 - enters **setup mode**. (Installed onto an existing Raspberry Pi OS instead, the installer prints the setup code and
   the wizard is reachable on the LAN.)
 
 Before encrypting a drive, the wizard asks for the unit key's last characters, so no drive is encrypted with a key
-the owner doesn't hold. The owner can rotate the unit key later (new card, re-keyed drives and configuration backup,
-same Syncthing identity).
+the owner doesn't hold. The owner can rotate the unit key later (Settings → Unit key: new card, re-keyed drives, same
+Syncthing identity). A card left on the boot partition, by a self-made identity or a rotation, is flagged until the
+owner removes it there, proving with the key's last characters that they hold it.
 
 ## 3. Configuration: desired state and reconcilers
 
@@ -152,13 +155,15 @@ failed. With no screen, this is the only way the owner can find out.
      forwarding at the target's site.
 
   A target-only owner with no hub and no forwarded port has a LAN-only target.
-- **Firewall:**
-  - Setup mode: only the access point and the wizard.
-  - Sync hub: 443 and Syncthing's 22000 (TCP and UDP).
-  - Backup target only: nothing inbound from the internet; 443 on the LAN.
-  - Both: as a hub; rest-server is reached through Caddy on 443.
-
-  SSH is off unless a power user turns it on (key-only).
+- **Firewall** (task 0013; no default-deny, the author 2026-12-27, so an owner's own services keep working, S22):
+  squirrel's own nftables table, `inet squirrel`, governs squirrel's ports only. Its localhost-only services (the
+  manager, rest-server, the relay front, Syncthing's GUI, Caddy's admin API) are dropped from outside even if one
+  ever listened more widely; Syncthing's 22000 and 21027 are closed unless the unit is a sync hub; Caddy's 80 and 443
+  are always open (the dashboard on the LAN, and a hub's public address). Every other port is left as the owner has
+  it. The manager's `firewall` reconciler writes the ruleset through the helper and loads it again if something
+  flushed it; `squirrel-firewall.service` loads it at boot, after `nftables.service`.
+- **SSH is on by default** (the author, 2026-12-27): the wizard's SSH step and Settings → SSH add the owner's public
+  key to their login user's `authorized_keys`. squirrel doesn't otherwise change sshd.
 
 ## 6. Storage
 

@@ -9,6 +9,9 @@
     <input id="secret" name="secret" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
     <button type="submit">Choose a new password</button>
   </form>
+  <p class="hint">Lost the card too? Take the unit's SD card out, and on any computer put a text file named
+  <code>squirrel-reset-password.txt</code> on it, holding a new password (at least {{.MinLength}} characters) on its
+  first line. Put the card back and start the unit: that becomes the password, and the file is erased.</p>
   <p><a href="/login">Back to logging in</a></p>
   {{else}}
   <form method="post" action="/login">

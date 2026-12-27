@@ -8,7 +8,9 @@ After=squirrel-helper.socket squirrel-firstboot.service
 ExecStart=/usr/sbin/squirrel-helper serve
 # Root, because its operations need root (services, reboots, drives). It runs no shell and accepts only its typed
 # operations; these settings keep it from the things none of them need.
-ProtectHome=yes
+# root's and users' runtime directories stay read-only. /home doesn't: adding the owner's SSH keys writes their ~/.ssh
+# (task 0013), and ProtectHome=read-only can't be undone for /home itself (ReadWritePaths=/home loses to it).
+ReadOnlyPaths=-/root -/run/user
 PrivateTmp=yes
 NoNewPrivileges=yes
 LockPersonality=yes

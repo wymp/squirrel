@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 )
@@ -166,4 +167,49 @@ func (s System) Reboot(ctx context.Context, reason string) error {
 // reset has started; the manager is stopped and started again in it.
 func (s System) FactoryReset(ctx context.Context, keySuffix string, erase bool) error {
 	return s.Client.Call(ctx, "system.factory-reset", ResetArgs{KeySuffix: keySuffix, Erase: erase}, nil)
+}
+
+// ApplyFirewall makes squirrel's firewall table match what the unit is (task 0013); loaded says it changed.
+func (s System) ApplyFirewall(ctx context.Context, hub bool) (loaded bool, err error) {
+	var r FirewallResult
+	err = s.Client.Call(ctx, "firewall.apply", FirewallArgs{Hub: hub}, &r)
+	return r.Loaded, err
+}
+
+// PublishAlias keeps the unit ID's .local name answering on a unit the owner named themselves (task 0010).
+func (s System) PublishAlias(ctx context.Context) (hostname.AliasResult, error) {
+	var r hostname.AliasResult
+	err := s.Client.Call(ctx, "mdns.alias", NoArgs{}, &r)
+	return r, err
+}
+
+// SSHKeys lists the owner's SSH keys, their login user, and whether sshd runs (task 0013).
+func (s System) SSHKeys(ctx context.Context) (SSHKeys, error) {
+	var k SSHKeys
+	err := s.Client.Call(ctx, "ssh.keys", NoArgs{}, &k)
+	return k, err
+}
+
+// AddSSHKey adds a public key for the owner's login user; added is false if it was there already.
+func (s System) AddSSHKey(ctx context.Context, key string) (added bool, user string, err error) {
+	var r SSHKeyAdded
+	err = s.Client.Call(ctx, "ssh.add-key", SSHKeyArgs{Key: key}, &r)
+	return r.Added, r.User, err
+}
+
+// CardOnBoot reports whether the unit card is on the boot partition (task 0047).
+func (s System) CardOnBoot(ctx context.Context) (bool, error) {
+	var st CardStatus
+	err := s.Client.Call(ctx, "boot.card-status", NoArgs{}, &st)
+	return st.OnBoot, err
+}
+
+// RemoveCard deletes the unit card from the boot partition, once the owner gives the key's last characters.
+func (s System) RemoveCard(ctx context.Context, keySuffix string) error {
+	return s.Client.Call(ctx, "boot.remove-card-files", KeySuffixArgs{KeySuffix: keySuffix}, nil)
+}
+
+// RotateUnitKey gives the unit a new unit key, re-keys its drives and leaves the new card on the boot partition.
+func (s System) RotateUnitKey(ctx context.Context, keySuffix string) error {
+	return s.Client.Call(ctx, "identity.rotate", KeySuffixArgs{KeySuffix: keySuffix}, nil)
 }

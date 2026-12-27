@@ -26,6 +26,13 @@
     <button type="submit">Next</button>
   </form>
 
+  {{else if eq .Step "ssh"}}
+  <h1>SSH</h1>
+  <p class="hint">This unit is an ordinary Raspberry Pi you can log in to over SSH, to look around or add your own
+  software. Add your computer's public key to log in with it, without a password.</p>
+  {{template "sshform" .}}
+  <p><a href="{{.Next}}">Skip for now</a>: you can add keys later in Settings.</p>
+
   {{else if eq .Step "drive"}}
   <h1>The drive</h1>
   {{template "storagecard" .}}

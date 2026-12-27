@@ -24,7 +24,7 @@ func TestCopyDrive(t *testing.T) {
 			return copyLsblk, nil
 		case cmd == Cryptsetup+" luksUUID -- /dev/sda":
 			return "11111111-2222-4333-8444-555555555555\n", nil
-		case cmd == Blkid+" --uuid "+uuid:
+		case cmd == Blkid+" --cache-file /dev/null --uuid "+uuid:
 			return "/dev/sdd\n", nil
 		case cmd == Blkid+" --match-tag LABEL --output value -- /dev/sdd":
 			return "squirrel-copy-squirrel-0a1b2c3d\n", nil
@@ -94,7 +94,7 @@ func TestCopyDrive(t *testing.T) {
 		t.Error("attached a bad UUID")
 	}
 	f.answer = func(cmd string) (string, error) {
-		if strings.HasPrefix(cmd, Blkid+" --uuid") {
+		if strings.HasPrefix(cmd, Blkid+" --cache-file /dev/null --uuid") {
 			return "", errors.New("not found")
 		}
 		return "", nil

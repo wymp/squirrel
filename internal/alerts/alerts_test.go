@@ -241,3 +241,27 @@ func TestCopyAlert(t *testing.T) {
 		t.Error("an alert on a unit that isn't a target")
 	}
 }
+
+func TestPasswordResetAlert(t *testing.T) {
+	doc := config.Default("squirrel-0a1b2c3d")
+	now := time.Now()
+	var at time.Time
+	s := Sources{Config: func() *config.Document { return doc }, PasswordReset: func() time.Time { return at }}
+	has := func() bool {
+		for _, a := range s.Current(context.Background()) {
+			if a.Key == "password-reset" {
+				return strings.Contains(a.Message, "someone put a new password on the unit's SD card")
+			}
+		}
+		return false
+	}
+	for _, c := range []struct {
+		at   time.Time
+		want bool
+	}{{time.Time{}, false}, {now.Add(-time.Hour), true}, {now.Add(-8 * 24 * time.Hour), false}} {
+		at = c.at
+		if has() != c.want {
+			t.Errorf("reset at %v: alert %v", c.at, !c.want)
+		}
+	}
+}

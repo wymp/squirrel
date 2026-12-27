@@ -22,13 +22,16 @@ import (
 	"github.com/wymp/squirrel/internal/backup"
 	"github.com/wymp/squirrel/internal/caddy"
 	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/firewall"
 	"github.com/wymp/squirrel/internal/helper"
+	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/metrics"
 	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/pairing"
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/pwreset"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/relay"
 	"github.com/wymp/squirrel/internal/restic"
@@ -195,18 +198,20 @@ func main() {
 	copies := &offcopy.Manager{Config: store.Get, Secrets: secrets, Services: services}
 	var runner *reconcile.Runner
 	alertsRec := &alerts.Reconciler{Tracker: tracker, Sources: alerts.Sources{
-		Config:       store.Get,
-		Job:          backups.Job,
-		History:      func(n int) ([]backup.Result, error) { return backup.ReadHistory(*backupHistory, n) },
-		TargetStatus: targetRec.Status,
-		Maintenance:  maintenance.State,
-		Results:      func() (map[string]reconcile.Result, int) { return runner.Results() },
-		Storage:      drives.Status,
-		Updates:      updatesRec.Status,
-		Usage:        usageRec.Latest,
-		TargetSpace:  targetSpace.Get,
-		Certificate:  certs.State,
-		Copy:         copies.Status,
+		Config:        store.Get,
+		Job:           backups.Job,
+		History:       func(n int) ([]backup.Result, error) { return backup.ReadHistory(*backupHistory, n) },
+		TargetStatus:  targetRec.Status,
+		Maintenance:   maintenance.State,
+		Results:       func() (map[string]reconcile.Result, int) { return runner.Results() },
+		Storage:       drives.Status,
+		Updates:       updatesRec.Status,
+		Usage:         usageRec.Latest,
+		TargetSpace:   targetSpace.Get,
+		Certificate:   certs.State,
+		Copy:          copies.Status,
+		PasswordReset: func() time.Time { return pwreset.LastApplied(pwreset.Applied) },
+		CardOnBoot:    system.CardOnBoot,
 	}}
 	unitMetrics := metrics.Sources{
 		Usage:        usageRec.Latest,
@@ -224,6 +229,8 @@ func main() {
 	runner = reconcile.NewRunner(*interval,
 		// First: whether the volume the others use is up.
 		storageRec,
+		&firewall.Reconciler{Config: store.Get, Apply: system.ApplyFirewall},
+		&hostname.AliasReconciler{Publish: system.PublishAlias},
 		&syncthing.Reconciler{
 			Config:   store.Get,
 			Secrets:  secrets,
@@ -274,6 +281,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "squirrel-manager:", err)
 		os.Exit(1)
 	}
+	// A password the owner left on the boot partition, which the helper hashed at boot (task 0018).
+	if did, err := pwreset.Apply(pwreset.Handoff, pwreset.Applied, secrets, web.PasswordSecret, sessions); err != nil {
+		log.Error("resetting the admin password from the SD card", "err", err)
+	} else if did {
+		log.Warn("the admin password was reset from a file on the SD card; every session ended")
+	}
 	dashboard := &web.Server{
 		UnitID:   string(unit.UnitID),
 		Config:   store,
@@ -304,6 +317,8 @@ func main() {
 		PrepareCopy:     drives.PrepareCopy,
 		TargetSpace:     targetSpace.Get,
 		FactoryReset:    system.FactoryReset,
+		UnitKey:         system,
+		SSH:             sshOps{system},
 		Health:          func() metrics.Health { return metrics.ReadHealth("", "") },
 		Syncthing: func() *syncthing.Client {
 			key, _ := secrets.Get(syncthing.APIKeySecret)
@@ -482,4 +497,12 @@ func (f syncthingFolders) Folders(ctx context.Context) ([]backup.Folder, error) 
 		out[i] = backup.Folder{ID: x.ID, Label: x.Label, Path: x.Path}
 	}
 	return out, nil
+}
+
+// sshOps gives the dashboard the helper's SSH operations in its own terms.
+type sshOps struct{ helper.System }
+
+func (o sshOps) SSHKeys(ctx context.Context) (web.SSHState, error) {
+	k, err := o.System.SSHKeys(ctx)
+	return web.SSHState{User: k.User, Active: k.Active, Keys: k.Keys}, err
 }

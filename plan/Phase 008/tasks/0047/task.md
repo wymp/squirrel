@@ -1,6 +1,6 @@
 # 0047 - Passwords, secrets and the recovery kit
 
-**Status:** In progress (the recovery kit, its reminder, the password reset and source passwords built; the unit key left)  
+**Status:** In progress (everything built and checked in containers; a full restore from the kit alone, and a rotation on real drives, are left)  
 **Phase:** Phase 008 - Operations  
 **Depends on:** [0031 - restic on the hub](<../../../Phase 006/tasks/0031/task.md>), [0018 - Recovery and factory reset](<../../../Phase 003/tasks/0018/task.md>)
 
@@ -37,6 +37,20 @@ A full restore of a repository is possible using only the recovery kit and a com
 - **Not rotated, on purpose:** the tunnel keys (targets pin the hub's host key; revoking and pairing again replaces
   them), a hub's account on a target (pairing again), and the owner's own tokens (DuckDNS, ntfy, email), which they
   change at the service and paste in. The Syncthing API key never leaves the unit (Caddy adds it).
-- **Left:** rotating the unit key (a new card, re-keyed drives; decided 2026-12-27: the helper writes the new card to the boot
-  partition, as first boot does, and removes it once the owner confirms they printed it), and the "done when" (a full
-  restore with only the kit and restic).
+- **The unit key** (Settings → Unit key, 2026-12-27; the author chose the boot partition for the new card):
+  - **The card on the SD card:** a unit that made its own identity, or rotated its key, leaves the card on the boot
+    partition. The page and the alert `card-on-boot` say so until the owner removes it, which needs the key's last
+    4 characters (proof they hold the card; helper `boot.remove-card-files`). The readme beside a self-made card had
+    promised this, and nothing did it.
+  - **Rotation** (helper `identity.rotate`, proved with the current key's characters): a new key; a key slot for it on
+    every pool drive (all must be connected); the new card on the boot partition; the new bundle; the new drive key,
+    keeping the old one as `drive.key.previous`; then the old key's slots removed. A failure before the bundle is saved
+    undoes the new slots and card; after it, the page says the new key is in use and that making a new key again
+    finishes the job (a rotation first clears slots the previous key still has). The Syncthing identity and unit ID
+    stay. An offline copy drive, unplugged meanwhile, is re-keyed with the previous key the next time it's attached.
+    No configuration backup exists yet to re-key.
+  - **Tests:** storage (slots added and removed, a missing drive refusing, the copy drive re-keyed on attach), helper
+    (wrong characters refused; new key, same identity, drive keys, the new card and its note), web (the page, removing
+    the card, rotating, the partial case), alerts, and an e2e step on loop devices.
+- **Also fixed:** the dashboard showed helper errors with the operation's name in front ("storage.prepare: …").
+- **Left:** the "done when" (a full restore with only the kit and restic), and a rotation on real drives.

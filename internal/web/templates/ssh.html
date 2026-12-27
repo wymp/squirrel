@@ -1,0 +1,9 @@
+{{define "content"}}
+{{template "settingsnav" .}}
+<section class="card narrow">
+  <h1>SSH</h1>
+  <p class="hint">This unit is an ordinary Raspberry Pi OS system: log in over SSH to look around or add your own
+  software, and squirrel keeps updating. Keys added here are for your own login user.</p>
+  {{template "sshform" .}}
+</section>
+{{end}}

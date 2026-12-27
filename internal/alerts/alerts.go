@@ -16,6 +16,7 @@ import (
 	"github.com/wymp/squirrel/internal/maintain"
 	"github.com/wymp/squirrel/internal/notify"
 	"github.com/wymp/squirrel/internal/offcopy"
+	"github.com/wymp/squirrel/internal/pwreset"
 	"github.com/wymp/squirrel/internal/reconcile"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/target"
@@ -58,7 +59,11 @@ type Sources struct {
 	Certificate func() *caddy.CertState
 	// Copy is the latest offline copy's status (task 0038).
 	Copy func() (*offcopy.Status, error)
-	Now  func() time.Time
+	// CardOnBoot reports whether the unit card (with the unit key) is still on the boot partition (task 0047).
+	CardOnBoot func(ctx context.Context) (bool, error)
+	// PasswordReset is when the admin password was last reset from the SD card (task 0018); zero if never.
+	PasswordReset func() time.Time
+	Now           func() time.Time
 }
 
 // Current returns the problems as they stand.
@@ -235,6 +240,20 @@ func (s Sources) Current(ctx context.Context) []notify.Alert {
 
 	// Offline copies (task 0038): once the owner makes them, a reminder when the last complete one gets old, and the
 	// last one failing.
+	if s.CardOnBoot != nil {
+		if on, err := s.CardOnBoot(ctx); err == nil && on {
+			add(notify.Alert{Key: "card-on-boot", Title: "Your unit card is still on the SD card", Message: "Anyone who " +
+				"reads the SD card can read your drives with it. Once you've printed or saved the card, remove it from " +
+				"the SD card (Settings → Unit key)."})
+		}
+	}
+	if s.PasswordReset != nil {
+		if at := s.PasswordReset(); !at.IsZero() && now.Sub(at) < pwreset.AlertFor {
+			add(notify.Alert{Key: "password-reset", Title: "The admin password was reset from the SD card", Message: fmt.Sprintf(
+				"On %s, someone put a new password on the unit's SD card and restarted it. If that wasn't you, someone "+
+					"has had the SD card in their hands: change the password, and check the unit.", at.Local().Format("2 Jan 2006, 15:04"))})
+		}
+	}
 	if doc.Capabilities.BackupTarget && s.Copy != nil {
 		if st, _ := s.Copy(); st != nil {
 			switch {

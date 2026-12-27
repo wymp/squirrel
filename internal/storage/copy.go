@@ -157,8 +157,17 @@ func (p *Pool) AttachCopy(ctx context.Context, uuid string, wait time.Duration) 
 		return err
 	}
 	if _, err := os.Stat("/dev/mapper/" + CopyMapper); err != nil {
-		if err := run(Cryptsetup, "open", "--key-file", filepath.Join(p.StateDir, KeyFile), "--", dev, CopyMapper); err != nil {
-			return err
+		open := func() error {
+			return run(Cryptsetup, "open", "--key-file", filepath.Join(p.StateDir, KeyFile), "--", dev, CopyMapper)
+		}
+		if err := open(); err != nil {
+			// Made before the unit key was last rotated (task 0047): re-key it, then open it with the current key.
+			if !p.rekeyCopy(ctx, dev) {
+				return err
+			}
+			if err := open(); err != nil {
+				return err
+			}
 		}
 	}
 	if mounted, _ := p.copyMounted(); mounted {

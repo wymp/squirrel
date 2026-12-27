@@ -147,3 +147,26 @@
   {{end}}
   {{end}}
 {{end}}
+
+{{define "sshform"}}
+{{with .SSH}}
+{{if .Err}}<p class="bad">Couldn't read the SSH keys: {{.Err}}</p>{{else}}
+<p>{{if .Active}}SSH is on.{{else}}<strong>SSH is off</strong> on this unit: the key works once it's turned on (<code>sudo systemctl enable --now ssh</code>).{{end}}
+Log in as <code>{{.User}}</code>: <code>ssh {{.User}}@{{$.Unit}}.local</code></p>
+{{if .Keys}}
+<table>
+  <thead><tr><th>Key</th><th>Fingerprint</th></tr></thead>
+  <tbody>{{range .Keys}}<tr><td>{{if .Comment}}{{.Comment}}{{else}}{{.Type}}{{end}}</td><td><code>{{.Fingerprint}}</code></td></tr>{{end}}</tbody>
+</table>
+{{end}}
+{{end}}
+{{end}}
+<form method="post" action="/settings/ssh/keys">
+  {{if eq .Step "ssh"}}<input type="hidden" name="next" value="setup">{{end}}
+  <label for="key">A public key</label>
+  <p class="hint">The contents of your computer's <code>~/.ssh/id_ed25519.pub</code> (or another <code>.pub</code> file),
+  one line starting with <code>ssh-ed25519</code> or <code>ssh-rsa</code>. Never the private key.</p>
+  <textarea id="key" name="key" rows="3" required spellcheck="false" autocapitalize="none"></textarea>
+  <button type="submit">Add the key</button>
+</form>
+{{end}}

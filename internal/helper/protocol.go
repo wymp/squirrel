@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/wymp/squirrel/internal/sshkeys"
 	"net"
 	"time"
 )
@@ -102,6 +103,61 @@ func (c *Client) Call(ctx context.Context, op string, args, result any) error {
 func IsHelperError(err error) bool {
 	var e *Error
 	return errors.As(err, &e)
+}
+
+// KeySuffixArgs prove the owner holds the unit card: the unit key's last characters.
+type KeySuffixArgs struct {
+	KeySuffix string `json:"key_suffix"`
+}
+
+// Validate implements argsPtr.
+func (a *KeySuffixArgs) Validate() error {
+	if n := len(normalizeCode(a.KeySuffix)); n != KeySuffixLen {
+		return fmt.Errorf("enter the last %d characters of the unit key", KeySuffixLen)
+	}
+	return nil
+}
+
+// FirewallArgs is what the unit is, for its firewall table.
+type FirewallArgs struct {
+	Hub bool `json:"hub"`
+}
+
+// Validate implements argsPtr.
+func (*FirewallArgs) Validate() error { return nil }
+
+// FirewallResult is firewall.apply's answer: whether the table was (re)loaded.
+type FirewallResult struct {
+	Loaded bool `json:"loaded"`
+}
+
+// SSHKeys is ssh.keys's answer: the owner's login user, whether sshd runs, and the keys it accepts.
+type SSHKeys struct {
+	User   string        `json:"user"`
+	Active bool          `json:"active"`
+	Keys   []sshkeys.Key `json:"keys"`
+}
+
+// SSHKeyArgs is a public key to add, one line as pasted.
+type SSHKeyArgs struct {
+	Key string `json:"key"`
+}
+
+// Validate implements argsPtr.
+func (a *SSHKeyArgs) Validate() error {
+	_, err := sshkeys.Parse(a.Key)
+	return err
+}
+
+// SSHKeyAdded is ssh.add-key's answer.
+type SSHKeyAdded struct {
+	Added bool   `json:"added"` // false: it was there already
+	User  string `json:"user"`
+}
+
+// CardStatus is boot.card-status's answer.
+type CardStatus struct {
+	OnBoot bool `json:"on_boot"`
 }
 
 // ResetArgs ask for a factory reset: the unit key's last characters, and whether the drives are erased too.

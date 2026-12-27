@@ -992,9 +992,15 @@ func (p *Pool) Up(ctx context.Context) error {
 	return nil
 }
 
+// blkidUUID finds the device holding a LUKS UUID by reading the drives, not blkid's cache: the cache can name a
+// device that's since gone, or become another drive (one USB drive pulled, another plugged in under its name).
+func (p *Pool) blkidUUID(ctx context.Context, uuid string) ([]byte, error) {
+	return p.Run.Run(ctx, Blkid, "--cache-file", "/dev/null", "--uuid", uuid)
+}
+
 func (p *Pool) findDrive(ctx context.Context, uuid string, deadline time.Time) (string, error) {
 	for {
-		out, err := p.Run.Run(ctx, Blkid, "--uuid", uuid)
+		out, err := p.blkidUUID(ctx, uuid)
 		if dev := strings.TrimSpace(string(out)); err == nil && dev != "" {
 			return dev, nil
 		}

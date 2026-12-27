@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wymp/squirrel/internal/firewall"
+	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/storage"
 )
@@ -259,13 +262,41 @@ func TestReboot(t *testing.T) {
 	}
 }
 
+// withBundle gives the helper a unit identity, and returns its key's last characters and a wrong guess.
+func withBundle(t *testing.T, h *harness) (suffix, wrong string) {
+	t.Helper()
+	h.env.IdentityDir = filepath.Join(filepath.Dir(h.env.BootDir), "identity")
+	b, err := provision.New(time.Now(), provision.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provision.SaveState(h.env.IdentityDir, b); err != nil {
+		t.Fatal(err)
+	}
+	h.env.Storage = storage.NewPool(h.runner, h.env.IdentityDir)
+	k, _ := b.Key()
+	suffix, wrong = k.Suffix(KeySuffixLen), "0000"
+	if suffix == wrong {
+		wrong = "1111"
+	}
+	return suffix, wrong
+}
+
 func TestRemoveCardFiles(t *testing.T) {
 	h := start(t, me())
+	suffix, wrong := withBundle(t, h)
 	card := filepath.Join(h.env.BootDir, "squirrel-card.html")
 	other := filepath.Join(h.env.BootDir, "config.txt")
 	os.WriteFile(card, []byte("<html>key</html>"), 0o600)
 	os.WriteFile(other, []byte("arm_64bit=1"), 0o644)
-	if err := call(t, h, "boot.remove-card-files", nil, nil); err != nil {
+	var st CardStatus
+	if err := call(t, h, "boot.card-status", nil, &st); err != nil || !st.OnBoot {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	if err := call(t, h, "boot.remove-card-files", KeySuffixArgs{KeySuffix: wrong}, nil); err == nil {
+		t.Fatal("removed the card without the key's characters")
+	}
+	if err := call(t, h, "boot.remove-card-files", KeySuffixArgs{KeySuffix: suffix}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(card); !errors.Is(err, os.ErrNotExist) {
@@ -273,6 +304,47 @@ func TestRemoveCardFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("removed an unrelated file: %v", err)
+	}
+	if err := call(t, h, "boot.card-status", nil, &st); err != nil || st.OnBoot {
+		t.Errorf("status after %+v %v", st, err)
+	}
+}
+
+func TestRotateUnitKey(t *testing.T) {
+	h := start(t, me())
+	suffix, wrong := withBundle(t, h)
+	before, _ := provision.Load(filepath.Join(h.env.IdentityDir, provision.StateFile))
+	if err := call(t, h, "identity.rotate", KeySuffixArgs{KeySuffix: wrong}, nil); err == nil {
+		t.Fatal("rotated without the key's characters")
+	}
+	if err := call(t, h, "identity.rotate", KeySuffixArgs{KeySuffix: suffix}, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, err := provision.Load(filepath.Join(h.env.IdentityDir, provision.StateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.UnitKey == before.UnitKey || after.UnitID != before.UnitID || after.Syncthing != before.Syncthing {
+		t.Error("the key didn't change, or the unit ID or Syncthing identity did")
+	}
+	oldKey, _ := before.Key()
+	newKey, _ := after.Key()
+	if got, _ := os.ReadFile(filepath.Join(h.env.IdentityDir, storage.KeyFile)); !bytes.Equal(got, newKey.DriveKey()) {
+		t.Error("the drive key isn't the new key's")
+	}
+	if got, _ := os.ReadFile(filepath.Join(h.env.IdentityDir, storage.PreviousKeyFile)); !bytes.Equal(got, oldKey.DriveKey()) {
+		t.Error("the old drive key wasn't kept for copy drives")
+	}
+	text, err := os.ReadFile(filepath.Join(h.env.BootDir, provision.CardTextFile))
+	if err != nil || !strings.Contains(string(text), newKey.String()) {
+		t.Errorf("the new card isn't on the boot partition: %v", err)
+	}
+	if readme, _ := os.ReadFile(filepath.Join(h.env.BootDir, provision.ReadmeFile)); !strings.Contains(string(readme), "The old card no longer opens") {
+		t.Errorf("readme %q", readme)
+	}
+	// The old characters no longer prove anything; the new ones do.
+	if err := call(t, h, "boot.remove-card-files", KeySuffixArgs{KeySuffix: suffix}, nil); err == nil && suffix != newKey.Suffix(KeySuffixLen) {
+		t.Error("the old key's characters still work")
 	}
 }
 
@@ -471,5 +543,72 @@ func TestUpdatesStatus(t *testing.T) {
 	}
 	if u := updatesStatus(filepath.Join(dir, "none"), filepath.Join(dir, "none.log")); !u.LastCheck.IsZero() || u.Errors != nil {
 		t.Errorf("nothing there: %+v", u)
+	}
+}
+
+func TestSSHKeys(t *testing.T) {
+	h := start(t, me())
+	home := t.TempDir()
+	h.env.Passwd = filepath.Join(t.TempDir(), "passwd")
+	// The login user is the test's own, so chown works unprivileged.
+	os.WriteFile(h.env.Passwd, []byte(fmt.Sprintf("root:x:0:0:root:/root:/bin/bash\nowner:x:%d:%d::%s:/bin/bash\n", max(os.Getuid(), 1000), os.Getgid(), home)), 0o644)
+	if os.Getuid() < 1000 {
+		t.Skip("needs a test user with uid 1000 or more")
+	}
+	const pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOSxTIqgIcaHYb3T+L6h4jS2695YHn9fAXXyYn81N5su owner@laptop"
+	if err := call(t, h, "ssh.add-key", SSHKeyArgs{Key: "ssh-ed25519 nope"}, nil); err == nil {
+		t.Error("added a damaged key")
+	}
+	var added SSHKeyAdded
+	if err := call(t, h, "ssh.add-key", SSHKeyArgs{Key: pub}, &added); err != nil || !added.Added || added.User != "owner" {
+		t.Fatalf("add: %+v %v", added, err)
+	}
+	var keys SSHKeys
+	if err := call(t, h, "ssh.keys", nil, &keys); err != nil || keys.User != "owner" || len(keys.Keys) != 1 || keys.Keys[0].Comment != "owner@laptop" {
+		t.Errorf("keys %+v %v", keys, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(home, ".ssh", "authorized_keys")); string(data) != pub+"\n" {
+		t.Errorf("authorized_keys %q", data)
+	}
+}
+
+func TestFirewallApply(t *testing.T) {
+	h := start(t, me())
+	h.env.FirewallFile = filepath.Join(t.TempDir(), "firewall.nft")
+	var r FirewallResult
+	if err := call(t, h, "firewall.apply", FirewallArgs{Hub: false}, &r); err != nil || !r.Loaded {
+		t.Fatalf("apply: %+v %v", r, err)
+	}
+	if got := h.runner.calls[len(h.runner.calls)-1]; !reflect.DeepEqual(got, []string{firewall.Nft, "-f", h.env.FirewallFile}) {
+		t.Errorf("ran %q", got)
+	}
+	if data, _ := os.ReadFile(h.env.FirewallFile); !strings.Contains(string(data), "udp dport { 21027, 22000 } drop") {
+		t.Errorf("rules:\n%s", data)
+	}
+	// Unchanged and still loaded (nft list succeeds): nothing to do.
+	if err := call(t, h, "firewall.apply", FirewallArgs{Hub: false}, &r); err != nil || r.Loaded {
+		t.Errorf("again: %+v %v", r, err)
+	}
+}
+
+func TestMDNSAlias(t *testing.T) {
+	h := start(t, me())
+	dir := t.TempDir()
+	h.env.PublicFile = filepath.Join(dir, "unit.json")
+	if err := os.WriteFile(h.env.PublicFile, []byte(`{"unit_id":"squirrel-ab12cd34"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.env.Alias = &hostname.AliasSystem{
+		HostsFile: filepath.Join(dir, "hosts"),
+		Hostname:  func() (string, error) { return "nas", nil },
+		Addr:      func() string { return "192.168.1.20" },
+		Reload:    func() error { return nil },
+	}
+	var r hostname.AliasResult
+	if err := call(t, h, "mdns.alias", NoArgs{}, &r); err != nil || !r.Changed || r.Name != "squirrel-ab12cd34" {
+		t.Fatalf("alias: %+v %v", r, err)
+	}
+	if data, _ := os.ReadFile(h.env.Alias.HostsFile); !strings.Contains(string(data), "192.168.1.20 squirrel-ab12cd34.local") {
+		t.Errorf("hosts:\n%s", data)
 	}
 }

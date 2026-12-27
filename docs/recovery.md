@@ -56,3 +56,19 @@ sudo mount -o ro /dev/mapper/squirrel-copy /mnt/copy
 Each repository is under `/mnt/copy/restic/<source>` and opens with restic and the same password as the repository
 it was copied from (for example `restic -r /mnt/copy/restic/this-unit snapshots`). Close it with
 `sudo umount /mnt/copy && sudo cryptsetup close squirrel-copy`.
+
+Forgotten the admin password
+----------------------------------------------------------------------------
+
+**With the unit card:** on the login page, choose "Forgot the password?" and enter the card's setup code. You then
+choose a new password.
+
+**Without the card:** take the unit's SD card out and put it in any computer; its small boot partition (`bootfs`)
+opens like a USB stick. Make a plain text file there named `squirrel-reset-password.txt`, with the new password (at
+least 12 characters) on its first line. Put the card back and start the unit. The password takes effect, everyone
+logged in is logged out, the file is erased, and the dashboard says for a week that the password was reset this way.
+If the password was too short, the file is replaced by `squirrel-reset-password-error.txt`, saying so.
+
+This needs no proof of ownership beyond holding the SD card, which already gives full control of the unit. Your data
+stays as it was, and the drives still open on the unit. If the card is gone for good, get a new one once you're back
+in: Settings → Unit key makes a new unit key and card, and re-locks the drives with it.

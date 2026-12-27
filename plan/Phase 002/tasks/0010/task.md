@@ -36,3 +36,12 @@ its card; no secret remains on the boot partition after an import.
   that need them land (0029, 0039).
 - **Identity in the configuration document:** the manager seeds the document from `unit.json` (task 0011).
 - **Left:** "done when" (two units from one image) waits for the image (0009) and hardware.
+
+## Progress (2026-12-27)
+- **The card's name answers on a unit the owner named.** An owner who named the Pi in Raspberry Pi Imager keeps
+  their name (S22), so avahi published only that. The manager's `mdns` reconciler now asks the helper (`mdns.alias`)
+  each pass to keep a marked block in `/etc/avahi/hosts`: `<address> squirrel-xxxxxxxx.local`, using the address on
+  the default route (so it follows DHCP), and reloads avahi when it changes. A unit named after its ID needs none and
+  the block goes; without avahi it does nothing. The owner's own lines are never touched, and removing the package
+  takes the block out. Unit tests cover the block, the reconcile and the helper op; checking it from another machine
+  waits for a real unit (0067).

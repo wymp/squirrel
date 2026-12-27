@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wymp/squirrel/internal/firewall"
+	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/sshkeys"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/unitkey"
@@ -51,15 +55,18 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 // Env is what operations act on; tests point it at temporary directories and a fake runner.
 type Env struct {
-	Run         Runner
-	BootDir     string // the boot partition, /boot/firmware
-	RunDir      string // /run, for reboot-required
-	IdentityDir string // the unit's root-only identity, /var/lib/squirrel/identity
-	AptDir      string // apt's periodic stamps, /var/lib/apt/periodic
-	UpgradesLog string // unattended-upgrades' log (root and adm only), /var/log/unattended-upgrades/unattended-upgrades.log
-	Storage     *storage.Pool
-	Syncthing   syncthing.PrepareOptions // Syncthing's places, for importing an existing Syncthing
-	PublicFile  string                   // the unit's public facts, /var/lib/squirrel/unit.json
+	Run          Runner
+	BootDir      string // the boot partition, /boot/firmware
+	RunDir       string // /run, for reboot-required
+	IdentityDir  string // the unit's root-only identity, /var/lib/squirrel/identity
+	AptDir       string // apt's periodic stamps, /var/lib/apt/periodic
+	UpgradesLog  string // unattended-upgrades' log (root and adm only), /var/log/unattended-upgrades/unattended-upgrades.log
+	Storage      *storage.Pool
+	Syncthing    syncthing.PrepareOptions // Syncthing's places, for importing an existing Syncthing
+	PublicFile   string                   // the unit's public facts, /var/lib/squirrel/unit.json
+	Passwd       string                   // /etc/passwd, for the owner's login user (SSH keys); "" for /etc/passwd
+	FirewallFile string                   // squirrel's nftables ruleset; "" for firewall.RulesFile
+	Alias        *hostname.AliasSystem    // the unit ID's .local alias; nil for the real system
 }
 
 // Systemctl is systemctl's path on Debian.
@@ -123,8 +130,80 @@ func Ops(env *Env) []Op {
 			}
 			return nil, startReset(ctx, env.Run, a.Erase)
 		}),
-		Define("boot.remove-card-files", true, func(context.Context, *NoArgs) (any, error) {
+		// The unit card on the boot partition (a self-made identity, or a rotated key): whether it's there, and removing
+		// it once the owner proves they hold it with the key's last characters.
+		// squirrel's firewall table (task 0013): the manager says what the unit is; the table follows.
+		// The unit ID's .local name when the owner kept their own hostname (task 0010).
+		Define("mdns.alias", false, func(ctx context.Context, _ *NoArgs) (any, error) {
+			data, err := os.ReadFile(env.PublicFile)
+			if err != nil {
+				return nil, fmt.Errorf("the unit's identity: %w", err)
+			}
+			var pub provision.Public
+			if err := json.Unmarshal(data, &pub); err != nil {
+				return nil, fmt.Errorf("the unit's identity: %w", err)
+			}
+			sys := env.Alias
+			if sys == nil {
+				sys = &hostname.AliasSystem{
+					HostsFile: hostname.AvahiHosts,
+					Hostname:  os.Hostname,
+					Addr:      hostname.PreferredAddr,
+					Reload: func() error {
+						// avahi's directory can outlive the daemon (removed, not purged): no daemon, nothing to reload.
+						out, err := env.Run.Run(ctx, Systemctl, "try-reload-or-restart", "avahi-daemon.service")
+						if err != nil && strings.Contains(string(out), "not found") {
+							return nil
+						}
+						return err
+					},
+				}
+			}
+			return hostname.PublishAlias(*sys, string(pub.UnitID))
+		}),
+		Define("firewall.apply", true, func(ctx context.Context, a *FirewallArgs) (any, error) {
+			loaded, err := firewall.Apply(ctx, env.Run.Run, or(env.FirewallFile, firewall.RulesFile), firewall.Mode{Hub: a.Hub})
+			return FirewallResult{Loaded: loaded}, err
+		}),
+		// The owner's SSH keys (task 0013): SSH is on by default, and setup makes adding a key easy.
+		Define("ssh.keys", false, func(ctx context.Context, _ *NoArgs) (any, error) {
+			u, err := sshkeys.LoginUser(or(env.Passwd, "/etc/passwd"))
+			if err != nil {
+				return nil, err
+			}
+			keys, err := sshkeys.List(u)
+			if err != nil {
+				return nil, err
+			}
+			active, _ := env.Run.Run(ctx, Systemctl, "is-active", "--", "ssh.service")
+			return SSHKeys{User: u.Name, Active: strings.TrimSpace(string(active)) == "active", Keys: keys}, nil
+		}),
+		Define("ssh.add-key", true, func(_ context.Context, a *SSHKeyArgs) (any, error) {
+			u, err := sshkeys.LoginUser(or(env.Passwd, "/etc/passwd"))
+			if err != nil {
+				return nil, err
+			}
+			k, _ := sshkeys.Parse(a.Key) // checked in Validate
+			added, err := sshkeys.Add(u, k)
+			return SSHKeyAdded{Added: added, User: u.Name}, err
+		}),
+		Define("boot.card-status", false, func(context.Context, *NoArgs) (any, error) {
+			return CardStatus{OnBoot: provision.OwnerFilesPresent(env.BootDir)}, nil
+		}),
+		Define("boot.remove-card-files", true, func(_ context.Context, a *KeySuffixArgs) (any, error) {
+			if _, _, err := checkKeySuffix(env, a.KeySuffix); err != nil {
+				return nil, err
+			}
 			return nil, provision.RemoveOwnerFiles(env.BootDir)
+		}),
+		// Rotating the unit key (task 0047, S25), proved with the current key's last characters. The new key never
+		// leaves root: its card goes to the boot partition, as on first boot.
+		Define("identity.rotate", true, func(ctx context.Context, a *KeySuffixArgs) (any, error) {
+			b, k, err := checkKeySuffix(env, a.KeySuffix)
+			if err != nil {
+				return nil, err
+			}
+			return nil, rotateUnitKey(ctx, env, b, k)
 		}),
 		// The setup code is derived from the unit key, which never leaves root (S25): the manager asks whether a code
 		// someone typed is right, and gets only yes or no.
@@ -306,6 +385,40 @@ func (a *ImportArgs) Redacted() any {
 }
 
 // checkKeySuffix loads the unit's identity and checks the characters someone typed are the end of its key.
+// rotateUnitKey gives the unit a new unit key, in an order that leaves the drives opening with the key the unit holds
+// whatever fails: the new key's slots on the drives, the new card on the boot partition, the new bundle, the new drive
+// key (keeping the old one for offline copy drives), then the old key's slots removed.
+func rotateUnitKey(ctx context.Context, env *Env, b *provision.Bundle, old unitkey.Key) error {
+	nk, err := unitkey.Generate()
+	if err != nil {
+		return err
+	}
+	// A rotation that stopped short last time may have left the key before it on the drives: finish removing it.
+	env.Storage.RemovePreviousKey(ctx)
+	if err := env.Storage.AddKey(ctx, old.DriveKey(), nk.DriveKey()); err != nil {
+		return err
+	}
+	undo := func() { _ = env.Storage.RemoveKey(ctx, nk.DriveKey()) }
+	nb := *b
+	nb.UnitKey = nk.String()
+	if err := provision.WriteRotatedCard(env.BootDir, &nb); err != nil {
+		undo()
+		return fmt.Errorf("writing the new card: %w", err)
+	}
+	if err := provision.SaveState(env.IdentityDir, &nb); err != nil {
+		_ = provision.RemoveOwnerFiles(env.BootDir)
+		undo()
+		return err
+	}
+	if err := env.Storage.SetKeys(nk.DriveKey(), old.DriveKey()); err != nil {
+		return fmt.Errorf("the unit has its new key, but the drive key wasn't saved: %w", err)
+	}
+	if err := env.Storage.RemoveKey(ctx, old.DriveKey()); err != nil {
+		return fmt.Errorf("the new key works, but the drives still open with the old one too: %w", err)
+	}
+	return nil
+}
+
 func checkKeySuffix(env *Env, suffix string) (*provision.Bundle, unitkey.Key, error) {
 	b, err := provision.Load(filepath.Join(env.IdentityDir, provision.StateFile))
 	if err != nil {
@@ -473,4 +586,11 @@ func rebootRequired(runDir string) (RebootRequired, error) {
 		}
 	}
 	return r, nil
+}
+
+func or(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

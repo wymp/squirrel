@@ -1,6 +1,6 @@
 # 0018 - Recovery and factory reset
 
-**Status:** In progress (password reset and factory reset built; the boot-partition reset file is decided, to build)  
+**Status:** Done in containers (the boot-partition reset is the last piece; a real SD card on a Pi is the hardware check)  
 **Phase:** Phase 003 - Setup mode  
 **Depends on:** [0017 - Leaving setup mode, with automatic fallback](<../0017/task.md>)
 
@@ -44,5 +44,12 @@ A decision recorded in [`docs/decisions.md`](<../../../../docs/decisions.md>), a
     kept out of the audit log), storage (`Erase`, including a missing drive), web (the confirmations, a wrong key, the
     login), and an e2e step: a reset with the data kept (setup mode, the data and identity there, Syncthing off), then
     setting up again with the setup code and a reset that erases (no pool record, no LUKS headers, nothing open).
-- **Left:** the boot-partition reset file (decided above): the helper looks for it at boot, resets the admin password
-  as the setup code does, removes the file and logs it.
+- **Reset from the SD card** (`internal/pwreset`, 2026-12-27): the owner puts `squirrel-reset-password.txt` on the
+  boot partition with a new password on its first line. At every boot the helper's first-boot step looks for it,
+  hashes the password, hands the hash to the manager in `/var/lib/squirrel/manager/password-reset.json` (owned by the
+  manager's user) and erases the file (zeroed, then removed: FAT has no other way). The manager, starting after it,
+  makes it the admin password and ends every session. A password under 12 characters isn't used:
+  `squirrel-reset-password-error.txt` says why. The alert `password-reset` says for a week that it happened, in case
+  it wasn't the owner. The reset page tells an owner without the card how; [docs/recovery.md](../../../../docs/recovery.md)
+  too. Tests: the package (a short password, a Windows-edited file, applied once), the alert, the page, and an e2e step
+  (the file erased, sessions ended, the new password logs in).

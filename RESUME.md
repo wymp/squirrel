@@ -11,13 +11,13 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Next
 
-1. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
-   memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
-   of 0067 and 0014 on a real Raspberry Pi OS Lite.
-2. **No hardware needed, now unblocked by the author's 2026-12-27 decisions:** the boot-partition password reset
-   (0018), unit-key rotation with the new card on the boot partition (0047), and hardening (0013: squirrel's own
-   nftables table for its own ports only, SSH on, adding an authorized key in setup). Each privileged step adds a
-   helper operation (0012).
+1. **Hardware: the author's new Pi 4 (a hub) and Pi 3 (a target) are flashed with stock Raspberry Pi OS Lite and
+   ready for spikes until they go into service; their drives come later.** Spikes 0002 (the setup network), 0003,
+   0004's Pi 3 numbers, 0007's memory check (the Pi 3 as a target: restic's memory during a prune), 0008, and 0023's
+   cipher benchmark; then the "done when" runs of 0067 and 0014 on real Raspberry Pi OS Lite, including the `.local`
+   alias on a renamed Pi (0010) and a port scan in each mode (0013).
+2. **The image (0009):** stock Raspberry Pi OS Lite plus squirrel, rebuilt by a CI workflow as upstream releases, SSH
+   on, with Imager's own customization (Wi-Fi, SSH keys) still working. It closes 0010.
 3. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
    **Add a device** alone (0030); a hub with real targets, their settings and space (0043); relaying (0041) behind a
    real router, with the Pi 3's throughput through the tunnel; the wizard's network step (0016, with 0015); a real

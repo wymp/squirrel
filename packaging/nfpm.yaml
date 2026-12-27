@@ -29,6 +29,8 @@ depends:
   - squirrel-caddy
   - squirrel-restic
   - squirrel-rest-server
+  # squirrel's own firewall table (task 0013).
+  - nftables
   # The data pool (S26, S28): LUKS2, LVM and ext4.
   - cryptsetup-bin
   - lvm2
@@ -63,6 +65,8 @@ contents:
     dst: /usr/lib/systemd/system/squirrel-copy.service
   - src: packaging/systemd/squirrel-copy-drive.service
     dst: /usr/lib/systemd/system/squirrel-copy-drive.service
+  - src: packaging/systemd/squirrel-firewall.service
+    dst: /usr/lib/systemd/system/squirrel-firewall.service
   - src: packaging/systemd/squirrel-storage.service
     dst: /usr/lib/systemd/system/squirrel-storage.service
   - src: packaging/systemd/squirrel-helper.socket

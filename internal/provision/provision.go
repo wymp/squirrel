@@ -270,7 +270,18 @@ func RemoveOwnerFiles(bootDir string) error {
 	return nil
 }
 
-func writeOwnerFiles(bootDir string, b *Bundle) error {
+func writeOwnerFiles(bootDir string, b *Bundle) error { return writeCard(bootDir, b, readme) }
+
+// WriteRotatedCard leaves a unit's new card on its boot partition after its unit key was rotated (task 0047, S25),
+// with a note saying so. RemoveOwnerFiles removes it once the owner has confirmed they hold it.
+func WriteRotatedCard(bootDir string, b *Bundle) error { return writeCard(bootDir, b, rotatedReadme) }
+
+// OwnerFilesPresent reports whether the card is on the boot partition.
+func OwnerFilesPresent(bootDir string) bool {
+	return fileExists(filepath.Join(bootDir, CardFile)) || fileExists(filepath.Join(bootDir, CardTextFile))
+}
+
+func writeCard(bootDir string, b *Bundle, note func(card.Info) string) error {
 	info, err := b.Card()
 	if err != nil {
 		return err
@@ -282,7 +293,7 @@ func writeOwnerFiles(bootDir string, b *Bundle) error {
 	files := map[string][]byte{
 		CardFile:     html,
 		CardTextFile: []byte(card.Text(info)),
-		ReadmeFile:   []byte(readme(info)),
+		ReadmeFile:   []byte(note(info)),
 	}
 	for name, data := range files {
 		if err := writeFileAtomic(filepath.Join(bootDir, name), data, 0o600); err != nil {
@@ -305,8 +316,25 @@ The card's unit key unlocks this unit's drives and restores the unit if it ever 
 Anyone holding it can read your drives, so keep it safe.
 
 To set the unit up, join the Wi-Fi network %q with the setup code on the card.
-The setup wizard deletes these files once you've confirmed you have the card.
+Once you have the card, remove these files on the dashboard's Unit key page (Settings): anyone who reads
+this SD card can read your drives until then.
 `, info.UnitID, CardFile, CardTextFile, info.UnitID)
+}
+
+func rotatedReadme(info card.Info) string {
+	return fmt.Sprintf(`Squirrel unit %s: a new unit card
+==========================
+
+The unit key was changed from the dashboard (Settings, Unit key). Two files here belong to you:
+
+  %s   Your new unit card. Print it, or save it somewhere safe.
+  %s   The same details as plain text.
+
+The old card no longer opens this unit's drives, and its setup code no longer works: destroy it.
+Anyone holding the new card's unit key can read your drives, so keep it safe.
+
+Confirm you have it on the dashboard's Unit key page, which deletes these files.
+`, info.UnitID, CardFile, CardTextFile)
 }
 
 // SaveState replaces the unit's bundle in its identity directory (an imported Syncthing identity, task 0049).

@@ -16,6 +16,7 @@ import (
 var setupSteps = map[string]string{
 	"":       "Welcome",
 	"role":   "What it's for",
+	"ssh":    "SSH",
 	"drive":  "The drive",
 	"public": "Public address",
 	"pair":   "Your hub",
@@ -42,6 +43,13 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, status int,
 		d.Public = *form
 	}
 	switch step {
+	case "ssh":
+		if s.SSH == nil {
+			http.Redirect(w, r, "/setup?step=drive", http.StatusSeeOther)
+			return
+		}
+		d.SSH = s.sshData(r.Context())
+		d.Next = "/setup?step=drive"
 	case "drive":
 		s.storageData(r.Context(), &d)
 		d.Next = setupAfterDrive(doc)
@@ -82,7 +90,7 @@ func (s *Server) setupRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("setup: capabilities", "role", role)
-	http.Redirect(w, r, "/setup?step=drive", http.StatusSeeOther)
+	http.Redirect(w, r, "/setup?step=ssh", http.StatusSeeOther)
 }
 
 // setupFinish ends setup mode.

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/wymp/squirrel/internal/storage"
@@ -194,10 +195,14 @@ func (s *Server) allowDegraded(w http.ResponseWriter, r *http.Request) {
 // helperMessage is a helper error for people: without the package prefixes.
 func helperMessage(err error) string {
 	msg := err.Error()
-	for _, p := range []string{"helper: ", "storage: "} {
-		if i := strings.LastIndex(msg, p); i >= 0 {
-			msg = msg[i+len(p):]
-		}
+	if i := strings.LastIndex(msg, "helper: "); i >= 0 {
+		msg = msg[i+len("helper: "):]
+	}
+	msg = helperOpRE.ReplaceAllString(msg, "") // the helper's "storage.prepare: ", an operation's name
+	if i := strings.LastIndex(msg, "storage: "); i >= 0 {
+		msg = msg[i+len("storage: "):]
 	}
 	return msg
 }
+
+var helperOpRE = regexp.MustCompile(`^[a-z]+(\.[a-z-]+)+: `)

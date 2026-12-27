@@ -1,0 +1,20 @@
+[Unit]
+Description=Squirrel: its own firewall table, for its own ports only (task 0013)
+Documentation=https://github.com/wymp/squirrel
+# Before the network comes up, and after nftables.service, whose /etc/nftables.conf starts by flushing every table.
+DefaultDependencies=no
+After=local-fs.target nftables.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+# The manager writes the ruleset (through the helper) once it knows what the unit is; until then there's nothing.
+ConditionPathExists=/var/lib/squirrel/firewall.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /var/lib/squirrel/firewall.nft
+ExecStop=-/usr/sbin/nft delete table inet squirrel
+
+[Install]
+WantedBy=multi-user.target

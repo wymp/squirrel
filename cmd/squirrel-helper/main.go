@@ -24,6 +24,7 @@ import (
 	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/offcopy"
 	"github.com/wymp/squirrel/internal/provision"
+	"github.com/wymp/squirrel/internal/pwreset"
 	"github.com/wymp/squirrel/internal/rollback"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
@@ -139,6 +140,15 @@ func run(args []string) error {
 				}
 				fmt.Printf("unit %s: hostname set; reachable as %s.local\n", b.UnitID, b.UnitID)
 			}
+		}
+		// A new admin password left on the boot partition by an owner who lost the password and the card (task 0018).
+		// A problem with it mustn't stop the unit starting: report it, and carry on.
+		found, err := pwreset.Take(*boot, pwreset.Handoff, func() (int, int, error) { return lookupUser("squirrel") }, time.Now())
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "squirrel-helper: warning: the password reset file: %v\n", err)
+		case found:
+			fmt.Println("unit: the admin password will be reset from the boot partition's file; the file is erased")
 		}
 		return nil
 	case "serve":
@@ -301,4 +311,18 @@ func listen(path string, manager *user.User) (net.Listener, error) {
 		return nil, fmt.Errorf("securing %s: %w", path, err)
 	}
 	return l, nil
+}
+
+// lookupUser is a system user's uid and gid.
+func lookupUser(name string) (int, int, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		return 0, 0, err
+	}
+	gid, err := strconv.Atoi(u.Gid)
+	return uid, gid, err
 }

@@ -436,7 +436,7 @@ func TestDegradedMirror(t *testing.T) {
 	present := map[string]bool{"uu-1": true, "uu-2": false}
 	f := &fakeRun{answer: func(cmd string) (string, error) {
 		if strings.HasPrefix(cmd, Blkid) {
-			uuid := strings.TrimPrefix(cmd, Blkid+" --uuid ")
+			uuid := strings.TrimPrefix(cmd, Blkid+" --cache-file /dev/null --uuid ")
 			if present[uuid] {
 				return "/dev/" + uuid + "\n", nil
 			}
@@ -496,9 +496,9 @@ func TestDegradedMirror(t *testing.T) {
 func TestErase(t *testing.T) {
 	f := &fakeRun{answer: func(cmd string) (string, error) {
 		switch cmd {
-		case Blkid + " --uuid uu-1":
+		case Blkid + " --cache-file /dev/null --uuid uu-1":
 			return "/dev/sdb\n", nil
-		case Blkid + " --uuid uu-2":
+		case Blkid + " --cache-file /dev/null --uuid uu-2":
 			return "", errors.New("no such drive")
 		}
 		return "", nil
