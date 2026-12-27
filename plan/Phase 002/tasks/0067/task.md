@@ -1,6 +1,6 @@
 # 0067 - Packages, the apt repository, and installing on an existing Raspberry Pi OS
 
-**Status:** In progress (all packages, the repository, signing and installer are built; waiting on the key ceremony and hardware)  
+**Status:** In progress (released: v0.1.0 is live at https://wymp.github.io/squirrel/apt/, signed with the real key; the hardware run is left)  
 **Phase:** Phase 002 - Base image and unit identity  
 **Depends on:** [0007 - Manager project skeleton and a Pi 3 memory check](<../../../Phase 001/tasks/0007/task.md>)
 
@@ -69,3 +69,10 @@ package and the edit survive.
   - A real Raspberry Pi OS Lite run on hardware.
   - Possibly `Valid-Until` on the indexes, with a scheduled re-sign, against replayed old metadata. Today an attacker
     who controls the network can hold a unit at an old version, but can't install anything unsigned.
+
+## First release (2026-12-27)
+The author ran the key ceremony (master `0DBBFB03FF6769AAC0EC75943DEC4CA142D2B843`, signing subkey
+`11CFF9D7B5680F176022F3EBB76FFADDC7EE80AE`, expiring 2027-12-27), set the secrets and enabled Pages. `v0.1.0` built,
+was released, and a run on main published both suites. Checked: `InRelease` verifies against the committed master
+key, and a clean Debian trixie with the keyring and source entry resolves and downloads `squirrel` 0.1.0 and its
+dependencies from the live repository.

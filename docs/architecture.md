@@ -362,9 +362,9 @@ The backup model (S04–S07, S17, S18, S20):
   services) go through the **helper**: a small, audited set of commands, never arbitrary shell.
 - **Append-only for every source:** a compromised hub or client can't delete history on a target. Deletion happens
   only through the target's own maintenance.
-- **Recovery with physical access** (O6): a recovery trigger, authenticated by the admin recovery token (S25) (for example a file placed on the SD card's boot
-  partition, or a USB key holding a reset token) puts the unit back into setup mode to reset the admin password.
-  Data is never touched unless explicitly chosen.
+- **Recovery with physical access** (task 0018, decided 2026-12-27): for an owner who has lost both the password and
+  the card, a file placed on the SD card's boot partition from any computer resets the admin password at the next
+  boot. It needs no token: whoever holds the SD card already has full control of the unit. Data is never touched.
 - **The unit card (S25)** holds the unit key, from which the setup code, drive-encryption key, admin recovery token
   and configuration-backup key derive. Anyone holding the card can unlock the drives, so the owner keeps it safe and
   can rotate the key.

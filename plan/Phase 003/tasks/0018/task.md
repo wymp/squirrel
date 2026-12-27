@@ -1,15 +1,16 @@
 # 0018 - Recovery and factory reset
 
-**Status:** In progress (password reset and factory reset built; the decision on a lost card is left)  
+**Status:** In progress (password reset and factory reset built; the boot-partition reset file is decided, to build)  
 **Phase:** Phase 003 - Setup mode  
 **Depends on:** [0017 - Leaving setup mode, with automatic fallback](<../0017/task.md>)
 
 ## Goal
 An owner with physical access can regain control without a screen or command line (open question O6).
 
-## Options
-A recovery file placed on the SD card's boot partition (readable from any computer), a USB key holding a reset
-token, or the Pi 5's power button.
+## Decision (2026-12-27, the author)
+A lost card plus a forgotten password: **a file placed on the SD card's boot partition** (from any computer) resets
+the admin password at the next boot. No token: physical access to the SD card is already full control. Rejected: a
+USB key holding a reset token, and reflashing as the only way.
 
 ## Requirements
 Two levels: **reset the admin password** (back into setup mode, data untouched) and **factory reset** (configuration
@@ -43,5 +44,5 @@ A decision recorded in [`docs/decisions.md`](<../../../../docs/decisions.md>), a
     kept out of the audit log), storage (`Erase`, including a missing drive), web (the confirmations, a wrong key, the
     login), and an e2e step: a reset with the data kept (setup mode, the data and identity there, Syncthing off), then
     setting up again with the setup code and a reset that erases (no pool record, no LUKS headers, nothing open).
-- **Left:** recording the decision for O6. The setup code answers the password half for an owner who still has the
-  unit card; a lost card plus a forgotten password still needs a physical path (asked of the author).
+- **Left:** the boot-partition reset file (decided above): the helper looks for it at boot, resets the admin password
+  as the setup code does, removes the file and logs it.

@@ -37,5 +37,6 @@ A full restore of a repository is possible using only the recovery kit and a com
 - **Not rotated, on purpose:** the tunnel keys (targets pin the hub's host key; revoking and pairing again replaces
   them), a hub's account on a target (pairing again), and the owner's own tokens (DuckDNS, ntfy, email), which they
   change at the service and paste in. The Syncthing API key never leaves the unit (Caddy adds it).
-- **Left:** rotating the unit key (a new card, re-keyed drives; question 4 in RESUME), and the "done when" (a full
+- **Left:** rotating the unit key (a new card, re-keyed drives; decided 2026-12-27: the helper writes the new card to the boot
+  partition, as first boot does, and removes it once the owner confirms they printed it), and the "done when" (a full
   restore with only the kit and restic).

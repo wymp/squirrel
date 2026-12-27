@@ -11,17 +11,14 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Next
 
-1. **First release:** the keys are made (master `0DBBFB03…42D2B843`, public half in `packaging/keyring/keys/`), the
-   three Actions secrets are set and Pages is on. Left: tag `v0.1.0` when the author says go, watch the release
-   workflow (it has never run for real), and check `https://wymp.github.io/squirrel/apt/` and `install.sh`
-   (task [0067](<./plan/Phase 002/tasks/0067/task.md>)).
-2. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
+1. **Hardware, when the author's spare Pi 3 and Pi 4 are flashed:** spikes 0002, 0003, 0004's Pi 3 numbers, 0007's
    memory check, 0008, and 0023's cipher benchmark; then the image (0009), which closes 0010; and the "done when" runs
    of 0067 and 0014 on a real Raspberry Pi OS Lite.
-3. **No hardware needed, for the migration milestone:** 0047's unit-key rotation waits on question 4 below, and 0013
-   (hardening) on questions 1 and 2. Otherwise the no-hardware work for the milestone is built; what's left is the
-   first release and hardware. Each privileged step adds a helper operation (0012).
-4. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
+2. **No hardware needed, now unblocked by the author's 2026-12-27 decisions:** the boot-partition password reset
+   (0018), unit-key rotation with the new card on the boot partition (0047), and hardening (0013: squirrel's own
+   nftables table for its own ports only, SSH on, adding an authorized key in setup). Each privileged step adds a
+   helper operation (0012).
+3. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
    **Add a device** alone (0030); a hub with real targets, their settings and space (0043); relaying (0041) behind a
    real router, with the Pi 3's throughput through the tunnel; the wizard's network step (0016, with 0015); a real
    drive prepared and restarted (0020), an offline copy to a real USB drive (0038), SMART health (0024), the cipher
@@ -54,25 +51,6 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-To ask the author in one batch:
-
-1. **0013's firewall against S22's open system.** 0013 predates S22: a default-deny firewall would block services an
-   owner installs on their Pi, while squirrel's own services already listen only on localhost except Caddy (80,
-   443), Syncthing (22000, 21027) and mDNS. Options: no default-deny, only squirrel's own ports managed (recommended);
-   default-deny with an owner allow-list in the dashboard; default-deny only on units set up from squirrel's image.
-2. **SSH.** 0013 says off by default, but on stock Raspberry Pi OS the owner turned it on in Imager on purpose.
-   Leave it as the owner set it (recommended), or turn password logins off and keep keys.
-3. **O6 (0018): a lost card and a forgotten password.** The setup code covers a forgotten password while the card
-   exists. Without the card: a file on the SD card's boot partition (readable from any computer; physical access to
-   the SD card is already full control) that resets the admin password at the next boot (recommended), a USB key
-   holding a token, or nothing (reflash).
-4. **0047: the card after rotating the unit key.** The manager never sees the unit key (S25); only the root helper
-   and the printed card hold it. Rotating it re-keys the drives, so the owner needs the new card at once. Options:
-   the helper leaves the new card on the boot partition, as first boot already does for a unit that made its own
-   identity, and removes it once the owner confirms they printed it (recommended: reachable by pulling the SD card or
-   over SSH, and nothing new passes through the web); the same but in a root-only file fetched with `sudo` over SSH;
-   the card's PDF offered once through the dashboard (the key passes through the manager, against S25); or rotation
-   only from the command line.
-
-Answered 2026-12-26: shortening a set's retention needs no owner confirmation on the target; the 14-day floor is
-enough (task 0042, recorded in S04's history).
+None open. Answered 2026-12-27 (recorded in docs/decisions.md S22 and S25, and tasks 0009, 0013, 0018, 0047): no
+default-deny firewall; SSH on by default with an easy authorized key; an image rebuilt by CI to track upstream; a
+boot-partition file resets a lost password; a rotated key's card goes on the boot partition.

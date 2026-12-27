@@ -295,6 +295,15 @@ To make that safe, squirrel manages only what it owns:
 keeps OS security updates coming directly from Raspberry Pi and Debian, and makes the image a convenience rather than
 a fork.
 
+**History:**
+- 2026-12-27: the author decided three things on top of it.
+  - **Firewall:** no default-deny. squirrel's own nftables table governs only squirrel's ports (which mode opens
+    what), and leaves every other port as the owner has it.
+  - **SSH is on by default,** and setup makes adding an authorized key easy; squirrel doesn't otherwise change sshd.
+  - **The image is the easy path for most owners:** stock Raspberry Pi OS Lite plus squirrel's packages, rebuilt by
+    a GitHub workflow whenever Raspberry Pi publishes a new base image, so it tracks upstream. Imager's own
+    customisation (user, SSH, Wi-Fi) keeps working on it, since the base's first-boot mechanism is left untouched.
+
 ## S23: Everything updates automatically, security updates first (Accepted; mechanism in task 0014)
 
 - **The OS:** `unattended-upgrades` installs Debian security and stable updates, and updates from the Raspberry Pi
@@ -352,7 +361,7 @@ Every unit has a **unit key**: a random 128-bit secret, printed as a short code 
 unit's other secrets are derived from it (HKDF-SHA256, one label each):
 - the **setup code**: the setup network's WPA2 passphrase and the wizard's first login;
 - the **drive-encryption key** (S26);
-- the **admin recovery token**, for resetting the admin password with physical access (O6);
+- the **admin recovery token**, for resetting the admin password with physical access (task 0018);
 - the **configuration-backup key**, which encrypts this unit's configuration backup on the owner's other units.
 
 Generated randomly at the same time, not derived: the unit ID (S12), SSH host keys and the **Syncthing identity**.
@@ -384,6 +393,8 @@ through the boot partition makes mass production a flashing job.
 
 **History:**
 - 2026-12-25: Accepted by the author, after a walkthrough of what was built on it.
+- 2026-12-27: rotating the unit key (task 0047): the helper writes the new card to the boot partition, as first boot
+  does, and removes it once the owner confirms they printed it. The key never passes through the manager.
 
 ## S26: Every data drive is encrypted (Accepted; cipher per board in task 0023)
 
@@ -477,6 +488,5 @@ security-sensitive appliance, for little gain on these pages.
 | # | Question | Notes | Resolved by |
 |---|---|---|---|
 | O2 | Which image builder? | Less critical since S22: the image is stock Raspberry Pi OS plus squirrel's packages. `rpi-image-gen` (official, newer), `pi-gen`, or a stock image plus a first-boot installer | plan task 0003 |
-| O6 | What's the physical recovery trigger? | A file on the boot partition, a USB key with a reset token, or the Pi 5's power button | plan task 0018 |
 | O9 | How long are Pi 3 units supported? | Slow but adequate for backups; no AES instructions, so encryption (S26) costs CPU | plan task 0008 |
 | O10 | Should there be a client helper for restic sources? | Plain restic plus an environment file works everywhere (S18). A small helper (install, schedule, report to the target) would be friendlier | plan task 0062 |
