@@ -577,17 +577,17 @@ func TestFirewallApply(t *testing.T) {
 	h := start(t, me())
 	h.env.FirewallFile = filepath.Join(t.TempDir(), "firewall.nft")
 	var r FirewallResult
-	if err := call(t, h, "firewall.apply", FirewallArgs{Hub: false}, &r); err != nil || !r.Loaded {
+	if err := call(t, h, "firewall.apply", NoArgs{}, &r); err != nil || !r.Loaded {
 		t.Fatalf("apply: %+v %v", r, err)
 	}
 	if got := h.runner.calls[len(h.runner.calls)-1]; !reflect.DeepEqual(got, []string{firewall.Nft, "-f", h.env.FirewallFile}) {
 		t.Errorf("ran %q", got)
 	}
-	if data, _ := os.ReadFile(h.env.FirewallFile); !strings.Contains(string(data), "udp dport { 21027, 22000 } drop") {
+	if data, _ := os.ReadFile(h.env.FirewallFile); !strings.Contains(string(data), "8384") || strings.Contains(string(data), "22000") {
 		t.Errorf("rules:\n%s", data)
 	}
 	// Unchanged and still loaded (nft list succeeds): nothing to do.
-	if err := call(t, h, "firewall.apply", FirewallArgs{Hub: false}, &r); err != nil || r.Loaded {
+	if err := call(t, h, "firewall.apply", NoArgs{}, &r); err != nil || r.Loaded {
 		t.Errorf("again: %+v %v", r, err)
 	}
 }

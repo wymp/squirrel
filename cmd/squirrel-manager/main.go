@@ -237,7 +237,7 @@ func main() {
 	runner = reconcile.NewRunner(*interval,
 		// First: whether the volume the others use is up.
 		storageRec,
-		&firewall.Reconciler{Config: store.Get, Apply: system.ApplyFirewall},
+		&firewall.Reconciler{Apply: system.ApplyFirewall},
 		&hostname.AliasReconciler{Publish: system.PublishAlias},
 		&syncthing.Reconciler{
 			Config:   store.Get,

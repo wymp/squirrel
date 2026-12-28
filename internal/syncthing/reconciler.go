@@ -39,9 +39,12 @@ type Secrets interface {
 //   - the API key (squirrel's, passed at start) and a GUI password, so nothing on the unit uses the GUI without one;
 //   - no self-upgrade (apt updates Syncthing, S23), and no framing by other sites (S10);
 //   - the usage-reporting question answered "no" unless the owner has answered it;
-//   - new folders on the data volume by default.
+//   - new folders on the data volume by default;
+//   - folders shared by a device the owner added accepted without asking (the author, 2026-12-28), into the sync
+//     directory, where backups find them. Unknown devices still wait for the owner: the device ID is on the card.
 //
-// Everything else, devices and folders included, is the owner's, through Syncthing's GUI.
+// Everything else, devices and folders included, is the owner's, through the dashboard or Syncthing's GUI; an owner
+// can turn auto-accepting off for one device there.
 type Reconciler struct {
 	Config   func() *config.Document
 	Secrets  Secrets
@@ -183,6 +186,10 @@ type gui struct {
 	InsecureAllowFrameLoading bool   `json:"insecureAllowFrameLoading"`
 }
 
+type deviceDefaults struct {
+	AutoAcceptFolders bool `json:"autoAcceptFolders"`
+}
+
 type folderDefaults struct {
 	Path        string `json:"path"`
 	IgnorePerms bool   `json:"ignorePerms"`
@@ -251,6 +258,18 @@ func (r *Reconciler) settle(ctx context.Context, c *Client) ([]string, error) {
 			return changes, err
 		}
 		changes = append(changes, "new folders keep files readable for backups")
+	}
+
+	// A device the owner adds, here or in Syncthing's GUI, starts from these defaults.
+	var dd deviceDefaults
+	if err := c.Get(ctx, "/rest/config/defaults/device", &dd); err != nil {
+		return changes, err
+	}
+	if !dd.AutoAcceptFolders {
+		if err := c.Patch(ctx, "/rest/config/defaults/device", map[string]any{"autoAcceptFolders": true}); err != nil {
+			return changes, err
+		}
+		changes = append(changes, "folders from added devices are accepted on their own")
 	}
 	return changes, nil
 }

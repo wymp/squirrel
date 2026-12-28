@@ -93,7 +93,8 @@ func (c *Client) Pending(ctx context.Context) ([]PendingDevice, []PendingFolder,
 	return devices, folders, nil
 }
 
-// AcceptDevice adds a waiting device under name, and shares the given folders with it.
+// AcceptDevice adds a waiting device under name, and shares the given folders with it. Folders it shares are accepted
+// on their own, into the sync directory (the default folder path).
 func (c *Client) AcceptDevice(ctx context.Context, id, name string, folders []string) error {
 	devices, _, err := c.Pending(ctx)
 	if err != nil {
@@ -103,7 +104,7 @@ func (c *Client) AcceptDevice(ctx context.Context, id, name string, folders []st
 		return ErrNotPending
 	}
 	// Syncthing parses the object onto its defaults for a new device.
-	if err := c.do(ctx, http.MethodPut, "/rest/config/devices/"+url.PathEscape(id), map[string]any{"deviceID": id, "name": name}, nil); err != nil {
+	if err := c.do(ctx, http.MethodPut, "/rest/config/devices/"+url.PathEscape(id), map[string]any{"deviceID": id, "name": name, "autoAcceptFolders": true}, nil); err != nil {
 		return err
 	}
 	for _, f := range folders {

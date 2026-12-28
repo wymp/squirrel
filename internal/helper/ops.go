@@ -226,8 +226,8 @@ func Ops(env *Env) []Op {
 		Define("wifi.forget", true, func(ctx context.Context, _ *NoArgs) (any, error) {
 			return nil, wifi.Forget(ctx, env.wifiSystem())
 		}),
-		Define("firewall.apply", true, func(ctx context.Context, a *FirewallArgs) (any, error) {
-			loaded, err := firewall.Apply(ctx, env.Run.Run, or(env.FirewallFile, firewall.RulesFile), firewall.Mode{Hub: a.Hub})
+		Define("firewall.apply", true, func(ctx context.Context, _ *NoArgs) (any, error) {
+			loaded, err := firewall.Apply(ctx, env.Run.Run, or(env.FirewallFile, firewall.RulesFile))
 			return FirewallResult{Loaded: loaded}, err
 		}),
 		// The owner's SSH keys (task 0013): SSH is on by default, and setup makes adding a key easy.

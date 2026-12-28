@@ -168,7 +168,8 @@ setup network again so the owner can give it a new network.
 - **Firewall** (task 0013; no default-deny, the author 2026-12-27, so an owner's own services keep working, S22):
   squirrel's own nftables table, `inet squirrel`, governs squirrel's ports only. Its localhost-only services (the
   manager, rest-server, the relay front, Syncthing's GUI, Caddy's admin API) are dropped from outside even if one
-  ever listened more widely; Syncthing's 22000 and 21027 are closed unless the unit is a sync hub; Caddy's 80 and 443
+  ever listened more widely. Syncthing's 22000 and 21027 are left alone (the author, 2026-12-28: squirrel's Syncthing
+  runs only on a hub, and an owner's own Syncthing on a target must work); Caddy's 80 and 443
   are always open (the dashboard on the LAN, and a hub's public address). Every other port is left as the owner has
   it. The manager's `firewall` reconciler writes the ruleset through the helper and loads it again if something
   flushed it; `squirrel-firewall.service` loads it at boot, after `nftables.service`.
@@ -257,8 +258,11 @@ Layout on the drive:
     self-upgrade (apt updates it).
 - **Pairing** (**Add a device**): the dashboard shows the hub's device ID with a QR code, lists the devices waiting to
   connect (Syncthing's pending devices) with the folders to share with each, and lists folders a device offers the hub.
-  The owner accepts or dismisses each; an accepted folder is kept under the sync directory, named from its label. It
-  uses Syncthing's REST API with the manager's API key, so the GUI is there for everything else.
+  The owner accepts or dismisses each device. Folders a device the owner accepted shares with the hub are taken on
+  their own (Syncthing's `autoAcceptFolders`, the default for every device the owner adds; the author, 2026-12-28),
+  under the sync directory and named from their label, so they are synced in full and backed up (S02). Unknown devices
+  are never accepted on their own: the hub's device ID is printed on the unit card. Offers from a device with
+  auto-accepting off are listed to keep or dismiss. It uses Syncthing's REST API with the manager's API key, so the GUI is there for everything else.
 
 ## 8. Backups
 
@@ -385,7 +389,8 @@ The backup model (S04–S07, S17, S18, S20):
   can rotate the key.
 - **Recovery kit:** the unit card plus a printable sheet with admin recovery steps and every restic repository
   password the unit knows.
-- **Exposure:** a hub exposes only Caddy (443) and Syncthing (22000). A target-only unit exposes nothing to the
+- **Exposure:** a hub exposes only Caddy (443) and Syncthing (22000); a target-only unit runs no Syncthing of
+  squirrel's. A target-only unit exposes nothing to the
   internet unless its owner forwards a port.
 
 ## 11. Updates and unit replacement

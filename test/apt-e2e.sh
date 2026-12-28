@@ -123,10 +123,10 @@ grep -q 'permission denied' <<<"$(in_unit 'runuser -u nobody -- squirrel-helper 
 echo "ok: 0.1.0 installed, manager up, unit card written, helper answers only the manager"
 
 step "squirrel's firewall table: its own ports only; the unit's name published beside the owner's"
-for _ in $(seq 30); do grep -q 'tcp dport 22000 drop' <<<"$(out 'nft list table inet squirrel')" && break; sleep 1; done
+for _ in $(seq 30); do grep -q '8384' <<<"$(out 'nft list table inet squirrel')" && break; sleep 1; done
 rules="$(out 'nft list table inet squirrel')"
-if ! { grep -q 'policy accept' <<<"$rules" && grep -q '8384' <<<"$rules" && grep -q 'tcp dport 22000 drop' <<<"$rules"; }; then
-  echo "$rules"; fail "squirrel's table isn't loaded as a target's"
+if ! { grep -q 'policy accept' <<<"$rules" && grep -q '8384' <<<"$rules" && ! grep -q '22000' <<<"$rules"; }; then
+  echo "$rules"; fail "squirrel's table doesn't hold just its localhost-only ports"
 fi
 grep -qx enabled <<<"$(out 'systemctl is-enabled squirrel-firewall.service')" || fail "the firewall's boot unit isn't enabled"
 in_unit 'nft delete table inet squirrel && systemctl restart squirrel-firewall.service'
@@ -151,9 +151,7 @@ grep -qF "$device" <<<"$(out 'curl -fs -H "X-API-Key: $(sed -n "s/^STGUIAPIKEY=/
   || fail "Syncthing doesn't have the unit's device ID ($device)"
 grep -qx 403 <<<"$(out 'curl -s -o /dev/null -w "%{http_code}" 127.0.0.1:8384/rest/config/options')" \
   || fail "Syncthing's API answered without the key"
-for _ in $(seq 30); do grep -q '22000' <<<"$(out 'nft list table inet squirrel')" || break; sleep 1; done
-grep -q '22000' <<<"$(out 'nft list table inet squirrel')" && fail "a hub's firewall table still closes Syncthing's ports"
-echo "ok: Syncthing runs as the hub, with the unit's device ID, and refuses requests without the key; its ports open"
+echo "ok: Syncthing runs as the hub, with the unit's device ID, and refuses requests without the key"
 
 step "Caddy: HTTPS on the LAN name, Syncthing's GUI behind the dashboard's login"
 for _ in $(seq 20); do grep -qx active <<<"$(out 'systemctl is-active squirrel-caddy')" && break; sleep 1; done

@@ -11,24 +11,21 @@ import (
 )
 
 func TestRules(t *testing.T) {
-	hub, target := Rules(Mode{Hub: true}), Rules(Mode{})
-	for _, r := range []string{hub, target} {
-		if !strings.Contains(r, "policy accept;") || !strings.Contains(r, "tcp dport { 2019, 8080, 8085, 8086, 8384 } drop") ||
-			!strings.HasPrefix(strings.SplitN(r, "\n", 2)[1], "table inet squirrel\ndelete table inet squirrel\n") {
-			t.Errorf("rules:\n%s", r)
-		}
+	r := Rules()
+	if !strings.Contains(r, "policy accept;") || !strings.Contains(r, "tcp dport { 2019, 8080, 8085, 8086, 8384 } drop") ||
+		!strings.HasPrefix(strings.SplitN(r, "\n", 2)[1], "table inet squirrel\ndelete table inet squirrel\n") {
+		t.Errorf("rules:\n%s", r)
 	}
-	if strings.Contains(hub, "22000") || !strings.Contains(target, "udp dport { 21027, 22000 } drop") {
-		t.Errorf("Syncthing's ports: hub\n%s\ntarget\n%s", hub, target)
+	// Syncthing's sync and discovery ports are the owner's business on every unit.
+	if strings.Contains(r, "22000") || strings.Contains(r, "21027") {
+		t.Errorf("Syncthing's ports are touched:\n%s", r)
 	}
 	// nft checks the syntax, where it's installed.
 	if nft, err := exec.LookPath("nft"); err == nil {
-		for _, r := range []string{hub, target} {
-			p := filepath.Join(t.TempDir(), "r.nft")
-			os.WriteFile(p, []byte(r), 0o644)
-			if out, err := exec.Command(nft, "--check", "-f", p).CombinedOutput(); err != nil && !strings.Contains(string(out), "Operation not permitted") {
-				t.Errorf("nft --check: %v %s", err, out)
-			}
+		p := filepath.Join(t.TempDir(), "r.nft")
+		os.WriteFile(p, []byte(r), 0o644)
+		if out, err := exec.Command(nft, "--check", "-f", p).CombinedOutput(); err != nil && !strings.Contains(string(out), "Operation not permitted") {
+			t.Errorf("nft --check: %v %s", err, out)
 		}
 	}
 }
@@ -48,23 +45,25 @@ func TestApply(t *testing.T) {
 		return nil, nil
 	}
 	ctx := context.Background()
-	if loaded, err := Apply(ctx, run, path, Mode{Hub: true}); !loaded || err != nil {
+	if loaded, err := Apply(ctx, run, path); !loaded || err != nil {
 		t.Fatalf("first: %v %v", loaded, err)
 	}
 	calls = nil
-	if loaded, err := Apply(ctx, run, path, Mode{Hub: true}); loaded || err != nil || len(calls) != 1 {
+	if loaded, err := Apply(ctx, run, path); loaded || err != nil || len(calls) != 1 {
 		t.Errorf("unchanged: %v %v %v", loaded, err, calls)
 	}
 	// Flushed by someone else: loaded again.
 	tableThere = false
-	if loaded, _ := Apply(ctx, run, path, Mode{Hub: true}); !loaded {
+	if loaded, _ := Apply(ctx, run, path); !loaded {
 		t.Error("a missing table wasn't loaded again")
 	}
-	// A new mode: rewritten and loaded.
-	if loaded, _ := Apply(ctx, run, path, Mode{}); !loaded {
-		t.Error("a new mode wasn't loaded")
+	// An older file (from an earlier version): rewritten and loaded.
+	os.WriteFile(path, []byte("old"), 0o644)
+	calls = nil
+	if loaded, _ := Apply(ctx, run, path); !loaded || len(calls) != 1 {
+		t.Errorf("a changed file wasn't loaded: %v", calls)
 	}
-	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "22000") {
+	if data, _ := os.ReadFile(path); string(data) != Rules() {
 		t.Error("the file wasn't rewritten")
 	}
 }

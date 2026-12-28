@@ -26,3 +26,11 @@ A new laptop and a new phone can be paired by following the dashboard alone.
 - The REST calls are in `internal/syncthing/devices.go`. `internal/syncthing/sttest` is a stateful stand-in for
   Syncthing's API, used by the syncthing and web tests.
 - **Left:** pair a real laptop and a real phone using only the dashboard, on a test hub.
+
+## Progress (2026-12-28)
+- **Folders from accepted devices come on their own** (the author): the Syncthing reconciler makes
+  `autoAcceptFolders` the default for new devices, and **Accept** sets it on the device too. Syncthing creates the
+  folder under the default path (the sync directory) from the default folder (ignorePerms), so backups pick it up
+  like any other. Devices accepted before this change keep asking; their offers stay on the page.
+- **Verified:** `TestRealAutoAccept` (two real Syncthings on localhost): a laptop shares a folder, the owner accepts
+  the laptop, and the hub takes the folder into `sync/Documents` with a phone's 0600 file arriving group-readable.

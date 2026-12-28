@@ -119,14 +119,6 @@ func (a *KeySuffixArgs) Validate() error {
 	return nil
 }
 
-// FirewallArgs is what the unit is, for its firewall table.
-type FirewallArgs struct {
-	Hub bool `json:"hub"`
-}
-
-// Validate implements argsPtr.
-func (*FirewallArgs) Validate() error { return nil }
-
 // FirewallResult is firewall.apply's answer: whether the table was (re)loaded.
 type FirewallResult struct {
 	Loaded bool `json:"loaded"`

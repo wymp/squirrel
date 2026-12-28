@@ -23,10 +23,10 @@ their own service still open.
 
 ## Progress (2026-12-27)
 - **Firewall** (`internal/firewall`): the `inet squirrel` table, policy accept, dropping only squirrel's
-  localhost-only ports (2019, 8080, 8085, 8086, 8384) from outside, and Syncthing's 22000/21027 on a unit that isn't
-  a sync hub. Replaced in one nft transaction (create, delete, define), so reloading never leaves a gap. The
+  localhost-only ports (2019, 8080, 8085, 8086, 8384) from outside (until 2026-12-28 also Syncthing's 22000/21027 on
+  a unit that isn't a sync hub; dropped, the author, so an owner's own Syncthing works on a target). Replaced in one nft transaction (create, delete, define), so reloading never leaves a gap. The
   manager's `firewall` reconciler calls the helper's `firewall.apply` each pass, which rewrites
-  `/var/lib/squirrel/firewall.nft` only when the mode changes and reloads it if the file changed or the table is gone
+  `/var/lib/squirrel/firewall.nft` only when it changes and reloads it if the file changed or the table is gone
   (`systemctl restart nftables` flushes everything). `squirrel-firewall.service` loads it at boot, after
   `nftables.service`; the package now depends on `nftables`. Setup mode's own rules wait for the setup network (0015).
 - **SSH** (`internal/sshkeys`): the wizard's new SSH step (after "What it's for") and Settings → SSH add a pasted

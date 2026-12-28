@@ -170,10 +170,10 @@ func (s System) FactoryReset(ctx context.Context, keySuffix string, erase bool) 
 	return s.Client.Call(ctx, "system.factory-reset", ResetArgs{KeySuffix: keySuffix, Erase: erase}, nil)
 }
 
-// ApplyFirewall makes squirrel's firewall table match what the unit is (task 0013); loaded says it changed.
-func (s System) ApplyFirewall(ctx context.Context, hub bool) (loaded bool, err error) {
+// ApplyFirewall keeps squirrel's firewall table loaded (task 0013); loaded says it (re)loaded it.
+func (s System) ApplyFirewall(ctx context.Context) (loaded bool, err error) {
 	var r FirewallResult
-	err = s.Client.Call(ctx, "firewall.apply", FirewallArgs{Hub: hub}, &r)
+	err = s.Client.Call(ctx, "firewall.apply", NoArgs{}, &r)
 	return r.Loaded, err
 }
 

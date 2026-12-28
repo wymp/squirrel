@@ -16,6 +16,8 @@ type Device struct {
 	ID     string `json:"deviceID"`
 	Name   string `json:"name"`
 	Paused bool   `json:"paused"`
+	// AutoAcceptFolders accepts the folders this device shares without asking.
+	AutoAcceptFolders bool `json:"autoAcceptFolders"`
 }
 
 type FolderDevice struct {

@@ -39,7 +39,7 @@ func TestPairing(t *testing.T) {
 	if err := c.AcceptDevice(ctx, phone, "Sam's phone", []string{"docs"}); err != nil {
 		t.Fatal(err)
 	}
-	if d := api.Device(phone); d == nil || d.Name != "Sam's phone" {
+	if d := api.Device(phone); d == nil || d.Name != "Sam's phone" || !d.AutoAcceptFolders {
 		t.Errorf("device: %+v", d)
 	}
 	if f := api.Folder("docs"); len(f.Devices) != 2 || f.Devices[1].ID != phone {

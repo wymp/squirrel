@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -128,6 +129,7 @@ type fakeAPI struct {
 	options  map[string]any
 	gui      map[string]any
 	defaults map[string]any
+	devdefs  map[string]any
 	patches  []string
 	down     bool
 }
@@ -138,6 +140,7 @@ func newFakeAPI(key string) *fakeAPI {
 		options:  map[string]any{"urAccepted": 0, "autoUpgradeIntervalH": 12, "globalAnnounceEnabled": true},
 		gui:      map[string]any{"user": "squirrel", "password": "$2a$10$x", "insecureAllowFrameLoading": false, "address": GUIAddress},
 		defaults: map[string]any{"path": "", "type": "sendreceive"},
+		devdefs:  map[string]any{"autoAcceptFolders": false},
 	}
 }
 
@@ -164,6 +167,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		section = f.gui
 	case "/rest/config/defaults/folder":
 		section = f.defaults
+	case "/rest/config/defaults/device":
+		section = f.devdefs
 	default:
 		http.NotFound(w, r)
 		return
@@ -254,8 +259,9 @@ func TestReconciler(t *testing.T) {
 		t.Errorf("service calls %v", svc.calls)
 	}
 	if api.options["urAccepted"] != float64(-1) || api.options["autoUpgradeIntervalH"] != float64(0) ||
-		api.defaults["path"] != "/srv/squirrel/data/sync" || api.defaults["ignorePerms"] != true || api.options["globalAnnounceEnabled"] != true {
-		t.Errorf("not settled: options=%v defaults=%v", api.options, api.defaults)
+		api.defaults["path"] != "/srv/squirrel/data/sync" || api.defaults["ignorePerms"] != true || api.options["globalAnnounceEnabled"] != true ||
+		api.devdefs["autoAcceptFolders"] != true {
+		t.Errorf("not settled: options=%v defaults=%v device defaults=%v", api.options, api.defaults, api.devdefs)
 	}
 
 	// Settled: the second run writes nothing.
@@ -374,6 +380,130 @@ func TestRealSyncthing(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 		t.Errorf("unauthenticated request: %s", resp.Status)
+	}
+}
+
+// TestRealAutoAccept: a device the owner accepts on the dashboard shares a folder, and the hub takes it into the sync
+// directory without asking, readable for backups. Two real Syncthings, on localhost only. Set SQUIRREL_SYNCTHING.
+func TestRealAutoAccept(t *testing.T) {
+	bin := os.Getenv("SQUIRREL_SYNCTHING")
+	if bin == "" {
+		t.Skip("set SQUIRREL_SYNCTHING to a syncthing binary")
+	}
+	root := t.TempDir()
+	ctx := context.Background()
+	serve := func(home, addr, key string) {
+		cmd := exec.Command(bin, "serve", "--home="+home, "--no-browser", "--no-restart", "--no-upgrade", "--gui-address="+addr, "--gui-apikey="+key)
+		cmd.Env = []string{"HOME=" + root, "STNOUPGRADE=1"}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	}
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(90 * time.Second); !ok(); time.Sleep(500 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+	// Only each other, on localhost: no discovery or relays.
+	isolate := func(c *Client, listen string) {
+		t.Helper()
+		if err := c.Patch(ctx, "/rest/config/options", map[string]any{
+			"listenAddresses": []string{listen}, "globalAnnounceEnabled": false, "localAnnounceEnabled": false,
+			"relaysEnabled": false, "natEnabled": false, "reconnectionIntervalS": 1, "urAccepted": -1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The hub, as squirrel runs it.
+	o := PrepareOptions{Home: filepath.Join(root, "hub"), IdentityDir: filepath.Join(root, "id"), DataRoot: filepath.Join(root, "data"), Binary: bin}
+	b := writeBundle(t, o.IdentityDir)
+	os.Mkdir(o.DataRoot, 0o755)
+	if _, err := Prepare(o); err != nil {
+		t.Fatal(err)
+	}
+	hubKey, hubAddr := "hub-api-key-0123456789abcdefghijk", "127.0.0.1:18386"
+	serve(o.Home, hubAddr, hubKey)
+	doc := config.Default(string(b.UnitID))
+	doc.Capabilities.SyncHub = true
+	envFile := filepath.Join(root, "env")
+	os.WriteFile(envFile, []byte("STGUIAPIKEY="+hubKey+"\n"), 0o600)
+	syncDir := filepath.Join(o.DataRoot, "sync")
+	r := &Reconciler{
+		Config: func() *config.Document { return doc }, Secrets: mapSecrets{APIKeySecret: hubKey},
+		Services: &fakeServices{active: true, enabled: true}, EnvFile: envFile,
+		URL: "http://" + hubAddr, SyncDir: syncDir, StartTimeout: 30 * time.Second,
+	}
+	if _, err := r.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hub := &Client{URL: "http://" + hubAddr, APIKey: hubKey}
+	isolate(hub, "tcp://127.0.0.1:22186")
+	hubID, err := hub.DeviceID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The owner's laptop: a plain Syncthing that shares a folder with the hub.
+	lapHome := filepath.Join(root, "laptop")
+	if out, err := exec.Command(bin, "generate", "--home="+lapHome).CombinedOutput(); err != nil {
+		t.Fatalf("generate: %v %s", err, out)
+	}
+	lapKey, lapAddr := "laptop-api-key-0123456789abcdefgh", "127.0.0.1:18387"
+	serve(lapHome, lapAddr, lapKey)
+	lap := &Client{URL: "http://" + lapAddr, APIKey: lapKey}
+	wait("the laptop's Syncthing", func() bool { _, err := lap.DeviceID(ctx); return err == nil })
+	isolate(lap, "tcp://127.0.0.1:22187")
+	lapID, _ := lap.DeviceID(ctx)
+	if err := lap.do(ctx, http.MethodPut, "/rest/config/devices/"+hubID, map[string]any{
+		"deviceID": hubID, "name": "hub", "addresses": []string{"tcp://127.0.0.1:22186"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	docs := filepath.Join(root, "laptop-docs")
+	os.Mkdir(docs, 0o755)
+	os.WriteFile(filepath.Join(docs, "note.txt"), []byte("hello"), 0o600) // a phone's 0600 file
+	if err := lap.do(ctx, http.MethodPut, "/rest/config/folders/lap-docs", map[string]any{
+		"id": "lap-docs", "label": "Documents", "path": docs, "devices": []map[string]any{{"deviceID": hubID}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// The owner accepts the laptop on the dashboard; its folder follows on its own.
+	wait("the laptop to ask to join", func() bool {
+		devices, _, err := hub.Pending(ctx)
+		return err == nil && slices.ContainsFunc(devices, func(d PendingDevice) bool { return d.ID == lapID })
+	})
+	if err := hub.AcceptDevice(ctx, lapID, "Laptop", nil); err != nil {
+		t.Fatal(err)
+	}
+	var got Folder
+	wait("the hub to take the laptop's folder", func() bool {
+		folders, err := hub.Folders(ctx)
+		for _, f := range folders {
+			if f.ID == "lap-docs" {
+				got = f
+			}
+		}
+		return err == nil && got.ID != ""
+	})
+	if want := filepath.Join(syncDir, "Documents"); filepath.Clean(got.Path) != want {
+		t.Errorf("the folder is at %s, not %s", got.Path, want)
+	}
+	var cfg struct {
+		IgnorePerms bool `json:"ignorePerms"`
+	}
+	if err := hub.Get(ctx, "/rest/config/folders/lap-docs", &cfg); err != nil || !cfg.IgnorePerms {
+		t.Errorf("ignorePerms %v %v: backups couldn't read a 0600 file", cfg.IgnorePerms, err)
+	}
+	file := filepath.Join(syncDir, "Documents", "note.txt")
+	wait("the file to arrive", func() bool { _, err := os.Stat(file); return err == nil })
+	if fi, _ := os.Stat(file); fi.Mode().Perm()&0o040 == 0 {
+		t.Errorf("the file arrived %v: not readable by Syncthing's group, so not by backups", fi.Mode())
 	}
 }
 

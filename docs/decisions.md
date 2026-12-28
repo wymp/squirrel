@@ -31,6 +31,10 @@ need. The hub is therefore the one place where everything exists, and the place 
 *Origin:* the author's hub has held 100% of the files since 2023. "Everything on the hub, any device subscribes to any
 slice" has proven simple and robust.
 
+**History:**
+- 2026-12-28: the hub accepts the folders shared by a device the owner has added, without asking (the author), so
+  nothing has to be accepted twice. Devices themselves still wait for the owner, since the device ID is public.
+
 ## S03: One admin account (Accepted, for now)
 
 The dashboard has a single admin. Multiple users and roles are out of scope until there's demand.
@@ -309,6 +313,9 @@ a fork.
   - **The image is the easy path for most owners:** stock Raspberry Pi OS Lite plus squirrel's packages, rebuilt by
     a GitHub workflow whenever Raspberry Pi publishes a new base image, so it tracks upstream. Imager's own
     customisation (user, SSH, Wi-Fi) keeps working on it, since the base's first-boot mechanism is left untouched.
+- 2026-12-28: the firewall no longer closes Syncthing's ports on a unit that isn't a sync hub (the author). squirrel's
+  Syncthing doesn't run there, so the rule protected nothing and blocked an owner's own Syncthing (for example, one
+  syncing their machine setup to a backup target). The table now only keeps squirrel's localhost-only ports closed.
 
 ## S23: Everything updates automatically, security updates first (Accepted; mechanism in task 0014)
 
