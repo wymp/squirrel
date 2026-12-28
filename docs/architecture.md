@@ -154,6 +154,10 @@ setup network again so the owner can give it a new network.
   - **Own domain** without a plugin per DNS provider: the owner adds a CNAME from `_acme-challenge.<their host>` to
     their DuckDNS name, plus a CNAME (or A record) for the host. Let's Encrypt follows CNAMEs, so validation goes
     through DuckDNS. Native DNS-provider plugins can come later.
+  - **Own domain, checked directly** (the author, 2026-12-28): no DuckDNS at all. Caddy's default challenges
+    (TLS-ALPN-01 on 443, HTTP-01 on 80) need the router to forward outside port 443 to the unit, or outside port 80 to
+    its port 80 when the dashboard uses another outside port. The owner keeps the domain pointed at home with their
+    own dynamic DNS (their router's or DNS provider's); squirrel runs no dynamic DNS in this mode.
   - Caddy's **dynamic-DNS app** keeps the DuckDNS name pointed at the home IP.
   - A target-only unit can be made public the same way, if its owner forwards a port at its site; it then needs no
     tunnel.

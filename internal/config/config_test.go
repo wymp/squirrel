@@ -171,6 +171,12 @@ func TestPublicValidation(t *testing.T) {
 		{Public{Name: "Files.Example.com", DuckDNS: "home"}, false},
 		{Public{Name: "files.example.com\n}", DuckDNS: "home"}, false},
 		{Public{Name: "files.example.com", DuckDNS: "home.duckdns.org"}, false},
+		// Checked directly: an own domain, no DuckDNS.
+		{Public{Name: "files.example.com", Direct: true}, true},
+		{Public{Name: "files.example.com", Direct: true, Port: 8443}, true},
+		{Public{Direct: true}, false},
+		{Public{Name: "files.example.com", DuckDNS: "home", Direct: true}, false},
+		{Public{Name: "files.example.com\n}", Direct: true}, false},
 	} {
 		d := Default("squirrel-0a1b2c3d")
 		d.Public = tc.p

@@ -31,6 +31,11 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Notes
 
+- **The next release (v0.1.2) waits for Wi-Fi setup to work on a real Pi** (the author, 2026-12-28; spike 0002).
+  `main` already has it, the standalone `squirrel-provision` downloads, the card removed at the end of setup,
+  auto-accepted folders, the firewall without the Syncthing rule, and own domains checked directly; tag once 0002
+  passes.
+
 - **Squirrel must stay generic and publicly distributable.** The repository is public. One image for every unit,
   identities made per unit, no personal values in shipped code or docs, docs written for a stranger. The author's own
   migration and machines are tracked outside this repository.
@@ -56,6 +61,7 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 
 ## Outstanding questions
 
-None open. Answered 2026-12-27 (recorded in docs/decisions.md S22 and S25, and tasks 0009, 0013, 0018, 0047): no
+None open. Answered 2026-12-28: auto-accept folders from added devices (S02), drop the firewall's Syncthing rule
+(S22), own domains without DuckDNS (S09), and hold v0.1.2 for a real Pi. Answered 2026-12-27 (recorded in docs/decisions.md S22 and S25, and tasks 0009, 0013, 0018, 0047): no
 default-deny firewall; SSH on by default with an easy authorized key; an image rebuilt by CI to track upstream; a
 boot-partition file resets a lost password; a rotated key's card goes on the boot partition.

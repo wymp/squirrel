@@ -133,7 +133,7 @@ a restart.
 - 2026-12-26: built (task 0041) without the spike's hub-local listener per target: the manager relays each request
   over an SSH channel itself, so Caddy needs no per-target routes. Keys are exchanged at pairing (0040).
 
-## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME (Accepted)
+## S09: Public HTTPS via DNS-01; DuckDNS first, own domain via CNAME or checked directly (Accepted)
 
 Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner can forward **any** external port.
 - **DuckDNS** comes first: one token handles both the address updates and the certificate challenge.
@@ -151,6 +151,10 @@ Caddy gets Let's Encrypt certificates through the DNS-01 challenge, so the owner
 - 2026-12-25: the CNAME path verified live (task 0026): with `<host>` and `_acme-challenge.<host>` both CNAMEs to
   the DuckDNS name, squirrel's rendered Caddyfile got a Let's Encrypt (staging) certificate for the own domain, and
   the site answered on a forwarded non-standard port.
+- 2026-12-28: an own domain can also skip DuckDNS entirely (the author): Let's Encrypt checks it directly, connecting
+  to the unit on outside port 443 (or 80, when the dashboard uses another outside port). The owner keeps the domain
+  pointed at home with their own dynamic DNS. DuckDNS stays the default: it works with any port and follows the
+  home address on its own.
 
 ## S10: Caddy fronts everything; Syncthing's interface is served on the hub's own domain (Accepted)
 

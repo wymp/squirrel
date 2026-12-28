@@ -9,7 +9,9 @@
 // Sites:
 //   - squirrel-xxxxxxxx.local, with a certificate from Caddy's own CA (the LAN, architecture §5);
 //   - the public name, with a Let's Encrypt certificate through DuckDNS's DNS-01 challenge, directly for a DuckDNS
-//     name or through a CNAME for an own domain (S09); the dynamic-DNS app keeps the DuckDNS name on the home IP.
+//     name or through a CNAME for an own domain (S09); the dynamic-DNS app keeps the DuckDNS name on the home IP. Or,
+//     for an own domain the owner keeps pointed at home themselves, Caddy's default challenges (TLS-ALPN-01 on 443,
+//     HTTP-01 on 80), which need the router to forward outside port 443 or 80 to the unit.
 //
 // Each serves Syncthing's GUI at /syncthing/ behind the dashboard's login (forward_auth, API key injected) on a hub,
 // and the dashboard everywhere else.
@@ -40,10 +42,12 @@ const (
 
 // Site is what the Caddyfile is rendered from. Every value is checked before it's written into the file.
 type Site struct {
-	UnitID          string // squirrel-xxxxxxxx: the LAN name is <UnitID>.local
-	PublicName      string // "" for LAN only
-	DuckDNS         string // the DuckDNS subdomain, required with a public name
-	DuckDNSToken    string
+	UnitID       string // squirrel-xxxxxxxx: the LAN name is <UnitID>.local
+	PublicName   string // "" for LAN only
+	DuckDNS      string // the DuckDNS subdomain, required with a public name unless Direct
+	DuckDNSToken string
+	// Direct gets the public name's certificate by Let's Encrypt connecting to the unit, without DuckDNS.
+	Direct          bool
 	SyncthingAPIKey string // "" when the unit isn't a sync hub
 	// Target serves the backup target's repositories at /restic/ (rest-server authenticates each source).
 	Target    bool
@@ -78,10 +82,10 @@ func (s Site) validate() error {
 		if !hostRE.MatchString(s.PublicName) {
 			errs = append(errs, fmt.Errorf("public name %q", s.PublicName))
 		}
-		if !duckRE.MatchString(s.DuckDNS) {
+		if !s.Direct && !duckRE.MatchString(s.DuckDNS) {
 			errs = append(errs, fmt.Errorf("DuckDNS subdomain %q", s.DuckDNS))
 		}
-		if !tokenRE.MatchString(s.DuckDNSToken) {
+		if !s.Direct && !tokenRE.MatchString(s.DuckDNSToken) {
 			errs = append(errs, errors.New("the DuckDNS token is missing or malformed"))
 		}
 	}
@@ -117,7 +121,7 @@ var caddyfile = template.Must(template.New("Caddyfile").Parse(`# Written by squi
 {{- if .ACMECA}}
 	acme_ca {{.ACMECA}}
 {{- end}}
-{{- if .PublicName}}
+{{- if and .PublicName (not .Direct)}}
 	# Keep the DuckDNS name on this network's public address.
 	dynamic_dns {
 		provider duckdns {{.DuckDNSToken}}
@@ -200,7 +204,13 @@ http:// {
 	}
 }
 {{- end}}
-{{- if .PublicName}}
+{{- if and .PublicName .Direct}}
+
+# The public name, with a Let's Encrypt certificate it checks by connecting here (outside port 443 or 80 forwarded).
+{{.PublicName}} {
+	import squirrel
+}
+{{- else if .PublicName}}
 
 # The public name, with a Let's Encrypt certificate through DuckDNS (DNS-01, so any external port works).
 {{.PublicName}} {

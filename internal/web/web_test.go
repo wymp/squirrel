@@ -405,8 +405,29 @@ func TestPublicAddress(t *testing.T) {
 	if b := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}).Body.String(); strings.Contains(b, "Certificate:") {
 		t.Error("the page shows another name's certificate")
 	}
+	// The same domain checked directly: no DuckDNS, and the token isn't kept.
+	if w := save(url.Values{"proof": {"direct"}, "duckdns": {"home"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Enter your domain") {
+		t.Errorf("direct without a domain: %d", w.Code)
+	}
+	if w := save(url.Values{"proof": {"direct"}, "duckdns": {"home"}, "name": {"files.example.com"}, "port": {"8443"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("direct: %d %s", w.Code, w.Body.String())
+	}
+	if p := tt.srv.Config.Get().Public; p != (config.Public{Name: "files.example.com", Direct: true, Port: 8443}) {
+		t.Errorf("direct saved %+v", p)
+	}
+	if _, ok := tt.secrets[config.DuckDNSTokenSecret]; ok {
+		t.Error("the DuckDNS token was kept for a name checked directly")
+	}
+	if b := tt.do(req{method: "GET", path: "/settings/public", cookie: sess}).Body.String(); !strings.Contains(b, `value="direct" checked`) ||
+		!strings.Contains(b, `value="files.example.com"`) {
+		t.Error("the page doesn't show the direct choice")
+	}
+	// Back to DuckDNS: the token is needed again.
+	if w := save(url.Values{"proof": {"duckdns"}, "duckdns": {"home"}, "name": {"files.example.com"}}); w.Code != http.StatusBadRequest {
+		t.Errorf("DuckDNS again without a token: %d", w.Code)
+	}
 	// A stale form.
-	if w := tt.do(post("/settings/public", url.Values{"revision": {"0"}, "duckdns": {"home"}}, sess)); w.Code != http.StatusConflict {
+	if w := tt.do(post("/settings/public", url.Values{"revision": {"0"}, "duckdns": {"home"}, "token": {token}}, sess)); w.Code != http.StatusConflict {
 		t.Errorf("stale: %d", w.Code)
 	}
 	// Turning it off forgets the token.

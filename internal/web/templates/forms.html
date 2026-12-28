@@ -3,19 +3,30 @@
   <form method="post" action="/settings/public">
     <input type="hidden" name="revision" value="{{.Doc.Revision}}">
     {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
+    <fieldset class="choices">
+      <legend>How Let's Encrypt checks the name is yours</legend>
+      <label><input type="radio" name="proof" value="duckdns"{{if not .Public.Direct}} checked{{end}}> <span><strong>Through
+      DuckDNS</strong>: free, follows your home's internet address, and works with any outside port</span></label>
+      <label><input type="radio" name="proof" value="direct"{{if .Public.Direct}} checked{{end}}> <span><strong>Directly</strong>:
+      your own domain, which you keep pointed at your home; Let's Encrypt connects to this unit</span></label>
+    </fieldset>
+    <h3>Through DuckDNS</h3>
     <label for="duckdns">DuckDNS name</label>
-    <div class="suffixed"><input id="duckdns" name="duckdns" value="{{.Public.DuckDNS}}" autocomplete="off" autocapitalize="none" spellcheck="false" required><span>.duckdns.org</span></div>
-    <p class="hint">Free at <a href="https://www.duckdns.org/" rel="noreferrer">duckdns.org</a>. It follows your home's
-    internet address, and proves to Let's Encrypt that the name is yours.</p>
+    <div class="suffixed"><input id="duckdns" name="duckdns" value="{{.Public.DuckDNS}}" autocomplete="off" autocapitalize="none" spellcheck="false"><span>.duckdns.org</span></div>
+    <p class="hint">Free at <a href="https://www.duckdns.org/" rel="noreferrer">duckdns.org</a>.</p>
     <label for="token">DuckDNS token</label>
-    <input id="token" name="token" type="password" autocomplete="off" {{if .HasToken}}placeholder="Saved; leave empty to keep it"{{else}}required{{end}}>
-    <label for="name">Your own domain <span class="optional">(optional)</span></label>
+    <input id="token" name="token" type="password" autocomplete="off"{{if .HasToken}} placeholder="Saved; leave empty to keep it"{{end}}>
+    <h3>Your own domain</h3>
+    <label for="name">Domain <span class="optional">(optional through DuckDNS)</span></label>
     <input id="name" name="name" value="{{if .Public.Custom}}{{.Public.Name}}{{end}}" placeholder="files.example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
-    <p class="hint">At your domain's DNS provider, point two CNAME records at your DuckDNS name: the domain itself
-    (<code>files.example.com</code>) and <code>_acme-challenge.files.example.com</code>.</p>
+    <p class="hint">Through DuckDNS: at your domain's DNS provider, point two CNAME records at your DuckDNS name: the
+    domain itself (<code>files.example.com</code>) and <code>_acme-challenge.files.example.com</code>.</p>
+    <p class="hint">Directly: keep the domain pointed at your home's internet address yourself (your router's or your
+    DNS provider's dynamic DNS), and forward outside port 443 to this unit. With another outside port, also forward
+    outside port 80 to this unit's port 80: Let's Encrypt checks on 443 or 80.</p>
     <label for="port">Outside port <span class="optional">(if not 443)</span></label>
     <input id="port" name="port" inputmode="numeric" pattern="[0-9]*" value="{{if .Public.Port}}{{.Public.Port}}{{end}}" placeholder="443">
-    <p class="hint">The port your router forwards to this unit, so the addresses squirrel gives out include it.</p>
+    <p class="hint">The port your router forwards to this unit's 443, so the addresses squirrel gives out include it.</p>
     <button type="submit">Save</button>
     {{if .Doc.Public.Name}}<button type="submit" name="action" value="remove" class="secondary" formnovalidate>Turn off</button>{{end}}
   </form>

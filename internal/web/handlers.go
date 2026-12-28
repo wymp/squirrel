@@ -210,8 +210,8 @@ func itoa(n int) string {
 	return string(b)
 }
 
-// publicPage shows the public address (S09, task 0026): a DuckDNS name, optionally the owner's own domain, and the
-// state of Caddy's reconciler.
+// publicPage shows the public address (S09, task 0026): a DuckDNS name, optionally the owner's own domain, or an own
+// domain Let's Encrypt checks directly; and the state of Caddy's reconciler.
 func (s *Server) publicPage(w http.ResponseWriter, r *http.Request) {
 	notice := ""
 	if r.URL.Query().Get("saved") == "on" {
@@ -267,8 +267,12 @@ func (s *Server) savePublic(w http.ResponseWriter, r *http.Request) {
 			return s.Secrets.Set(config.DuckDNSTokenSecret, "")
 		})
 	} else {
+		direct := r.PostFormValue("proof") == "direct"
 		duck := strings.TrimSuffix(clean(r.PostFormValue("duckdns")), ".duckdns.org")
-		form = config.Public{Name: clean(r.PostFormValue("name")), DuckDNS: duck}
+		form = config.Public{Name: clean(r.PostFormValue("name")), DuckDNS: duck, Direct: direct}
+		if direct {
+			form.DuckDNS = "" // what the DuckDNS fields still hold doesn't apply
+		}
 		if v := strings.TrimSpace(r.PostFormValue("port")); v != "" {
 			if form.Port, err = strconv.Atoi(v); err != nil || form.Port < 1 || form.Port > 65535 {
 				s.renderPublic(w, r, http.StatusBadRequest, "The outside port is a number from 1 to 65535.", "", &form)
@@ -277,10 +281,12 @@ func (s *Server) savePublic(w http.ResponseWriter, r *http.Request) {
 		}
 		token := clean(r.PostFormValue("token"))
 		existing, _ := s.Secrets.Get(config.DuckDNSTokenSecret)
-		if form.Name == "" && duck != "" {
+		if form.Name == "" && duck != "" && !direct {
 			form.Name = form.DuckDNSName()
 		}
 		switch {
+		case direct:
+			token, err = "", form.Check()
 		case duck == "":
 			err = errors.New("enter your DuckDNS name")
 		case token == "" && existing == "":
@@ -296,6 +302,9 @@ func (s *Server) savePublic(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err = s.Config.Update(rev, func(d *config.Document) error {
 			d.Public = form
+			if direct && existing != "" {
+				return s.Secrets.Set(config.DuckDNSTokenSecret, "") // no longer used: don't keep it
+			}
 			if token != "" {
 				return s.Secrets.Set(config.DuckDNSTokenSecret, token)
 			}

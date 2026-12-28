@@ -26,6 +26,8 @@ func TestRender(t *testing.T) {
 	own.Target = true
 	target := base()
 	target.Target = true
+	direct := hub
+	direct.PublicName, direct.Direct = "files.example.com", true
 
 	for _, tc := range []struct {
 		name      string
@@ -47,6 +49,9 @@ func TestRender(t *testing.T) {
 		{"own domain", own,
 			[]string{"files.example.com {", "dns_challenge_override_domain home.duckdns.org", "duckdns.org home"},
 			nil},
+		{"own domain checked directly", direct,
+			[]string{"files.example.com {\n\timport squirrel\n}"},
+			[]string{"dynamic_dns", "duckdns", "tls {", "resolvers"}},
 	} {
 		out, err := Render(tc.site)
 		if err != nil {
@@ -98,7 +103,9 @@ func TestValidateWithCaddy(t *testing.T) {
 	s.Target = true
 	setup := base()
 	setup.SetupNetwork = true
-	for _, site := range []Site{base(), s, setup} {
+	direct := base()
+	direct.PublicName, direct.Direct = "files.example.com", true
+	for _, site := range []Site{base(), s, setup, direct} {
 		out, err := Render(site)
 		if err != nil {
 			t.Fatal(err)
@@ -176,6 +183,19 @@ func TestReconciler(t *testing.T) {
 	secrets[DuckDNSTokenSecret] = "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab"
 	if out, err := r.Reconcile(ctx); err != nil || !out.Changed || !strings.Contains(out.Message, "home.duckdns.org") {
 		t.Fatalf("with token: %+v %v", out, err)
+	}
+
+	// An own domain checked directly needs no token, and doesn't use a saved one.
+	doc.Public = config.Public{Name: "files.example.com", Direct: true}
+	if out, err := r.Reconcile(ctx); err != nil || !out.Changed || !strings.Contains(out.Message, "files.example.com") {
+		t.Fatalf("direct: %+v %v", out, err)
+	}
+	if data, _ := os.ReadFile(file); strings.Contains(string(data), "duckdns") {
+		t.Errorf("a directly checked name still uses DuckDNS:\n%s", data)
+	}
+	delete(secrets, DuckDNSTokenSecret)
+	if out, err := r.Reconcile(ctx); err != nil || out.Changed {
+		t.Fatalf("direct, no token: %+v %v", out, err)
 	}
 
 	// An invalid result is never applied.

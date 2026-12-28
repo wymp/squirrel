@@ -66,3 +66,14 @@ own-domain CNAME path.
 - **Left:**
   - the CT-log note in the owner docs when they exist (it's in the
     dashboard now); the setup wizard (0016) offers the same form;
+
+## Progress (2026-12-28)
+- **An own domain without DuckDNS** (the author): Settings → Public address (and the wizard's step) offers "how Let's
+  Encrypt checks the name is yours": through DuckDNS, as before, or **directly**. Directly, the configuration holds
+  `public.direct` with the domain and the outside port, no DuckDNS name, and the DuckDNS token is forgotten. Caddy
+  serves the name with its default challenges and no dynamic DNS. The page says what to forward: outside 443, or
+  outside 80 to the unit's 80 as well.
+- **Verified:** unit tests (the configuration's checks, the Caddyfile, the reconciler needing no token, the form);
+  `caddy validate` on the rendered file; and a real issuance: Caddy with squirrel's rendered Caddyfile obtained a
+  certificate from Pebble (Let's Encrypt's test CA) over HTTP-01, with the setup network's plain-HTTP site in the
+  same file.

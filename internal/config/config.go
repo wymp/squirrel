@@ -122,9 +122,16 @@ func (n Notify) Check() error {
 
 // Public is how a hub is reached from the internet (S09). Empty Name means LAN only. The DuckDNS token is a secret
 // ("public.duckdns_token").
+//
+// Let's Encrypt checks the name one of two ways: through DuckDNS (DNS-01, the default: any outside port works, and
+// DuckDNS follows the home address), or directly (Direct: it connects to the unit through the owner's router on
+// outside port 443 or 80, and the owner keeps their own domain pointed at home with their own dynamic DNS).
 type Public struct {
 	// Name is the public hostname: a DuckDNS name (home.duckdns.org) or the owner's own (files.example.com).
 	Name string `json:"name,omitempty"`
+	// Direct has Let's Encrypt check Name by connecting to the unit (HTTP-01 or TLS-ALPN-01) instead of through
+	// DuckDNS. DuckDNS is then empty.
+	Direct bool `json:"direct,omitempty"`
 	// DuckDNS is the DuckDNS subdomain (without .duckdns.org) that follows the home IP address and answers the
 	// certificate challenge. For an own domain, the owner points _acme-challenge.<name> at it with a CNAME.
 	DuckDNS string `json:"duckdns,omitempty"`
@@ -154,7 +161,7 @@ func (p Public) Custom() bool { return p.Name != "" && p.Name != p.DuckDNSName()
 
 // Check explains, in the owner's terms, what's wrong with p. The zero Public (LAN only) is fine.
 func (p Public) Check() error {
-	if p.Name == "" && p.DuckDNS == "" {
+	if p.Name == "" && p.DuckDNS == "" && !p.Direct {
 		if p.Port != 0 {
 			return errors.New("an outside port needs a public name")
 		}
@@ -162,6 +169,17 @@ func (p Public) Check() error {
 	}
 	if p.Port < 0 || p.Port > 65535 {
 		return fmt.Errorf("port %d: the outside port is a number from 1 to 65535", p.Port)
+	}
+	if p.Direct {
+		switch {
+		case p.Name == "":
+			return errors.New("enter your domain")
+		case !hostname.MatchString(p.Name):
+			return fmt.Errorf("%q isn't a domain name like files.example.com", p.Name)
+		case p.DuckDNS != "":
+			return errors.New("a name Let's Encrypt checks directly doesn't use DuckDNS")
+		}
+		return nil
 	}
 	if !duckSub.MatchString(p.DuckDNS) {
 		return errors.New("the DuckDNS name is the part before .duckdns.org: lower-case letters, digits and dashes")

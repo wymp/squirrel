@@ -70,8 +70,11 @@ func (r *Reconciler) Site() Site {
 	}
 	if doc.Public.Name != "" {
 		s.PublicName = doc.Public.Name
-		s.DuckDNS = doc.Public.DuckDNS
-		s.DuckDNSToken, _ = r.Secrets.Get(DuckDNSTokenSecret)
+		s.Direct = doc.Public.Direct
+		if !s.Direct {
+			s.DuckDNS = doc.Public.DuckDNS
+			s.DuckDNSToken, _ = r.Secrets.Get(DuckDNSTokenSecret)
+		}
 	}
 	if doc.Capabilities.SyncHub {
 		s.SyncthingAPIKey, _ = r.Secrets.Get(SyncthingKeySecret)
@@ -84,7 +87,7 @@ func (r *Reconciler) Site() Site {
 // Reconcile implements reconcile.Reconciler.
 func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Outcome, error) {
 	site := r.Site()
-	if site.PublicName != "" && site.DuckDNSToken == "" {
+	if site.PublicName != "" && !site.Direct && site.DuckDNSToken == "" {
 		// Serve the LAN while the owner finishes entering the token, rather than nothing.
 		site.PublicName = ""
 	}
