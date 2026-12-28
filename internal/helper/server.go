@@ -37,12 +37,20 @@ type Op struct {
 	Name string
 	// Exclusive operations run one at a time (anything that changes the system); others run concurrently.
 	Exclusive bool
-	run       func(ctx context.Context, raw json.RawMessage) (args any, result any, err error)
+	// Quiet operations are read-only polls: a success is audited at debug level, so it isn't kept; a failure still is.
+	Quiet bool
+	run   func(ctx context.Context, raw json.RawMessage) (args any, result any, err error)
 }
 
 type argsPtr[T any] interface {
 	*T
 	Args
+}
+
+// Quietly marks a read-only operation polled often enough that auditing each success would flood the log.
+func (o Op) Quietly() Op {
+	o.Quiet = true
+	return o
 }
 
 // Define makes an operation whose arguments decode strictly into T and are validated before fn runs.
@@ -178,7 +186,11 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		writeResponse(conn, Response{Error: "internal error encoding the result"})
 		return
 	}
-	s.audit.Info("done", attrs...)
+	if op.Quiet {
+		s.audit.Debug("done", attrs...)
+	} else {
+		s.audit.Info("done", attrs...)
+	}
 	writeResponse(conn, Response{OK: true, Result: raw})
 }
 

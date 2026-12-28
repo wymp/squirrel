@@ -170,3 +170,31 @@ Log in as <code>{{.User}}</code>: <code>ssh {{.User}}@{{$.Unit}}.local</code></p
   <button type="submit">Add the key</button>
 </form>
 {{end}}
+{{define "networkstatus"}}
+{{with .Last}}{{if and (not .Result.Joined) (not .Result.Saved)}}<p class="error" role="alert">Couldn't join {{.SSID}}: {{if .Err}}{{.Err}}{{else}}{{.Result.Reason}}{{end}}. Check the password and try again.</p>{{end}}{{end}}
+<p class="state">{{if .Status.Ethernet}}Connected by cable.{{end}}
+{{if .Status.SSID}}On Wi-Fi: <strong>{{.Status.SSID}}</strong>.{{else if .Status.Client}}On Wi-Fi.{{end}}
+{{if and (not .Status.Ethernet) (not .Status.Client)}}Not connected to a network yet.{{end}}
+{{if and .Saved (ne .Saved .Status.SSID)}}It joins <strong>{{.Saved}}</strong> when that's in range.{{end}}
+{{if and .SetupNetwork (not .OnSetupNetwork)}}Its setup network is up, so a phone can join it and choose a Wi-Fi network.{{end}}</p>
+{{end}}
+{{define "wifiform"}}
+<form method="post" action="{{.Action}}">
+  {{with .Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+  <fieldset class="choices">
+    <legend>Wi-Fi network</legend>
+    {{range .Networks}}
+    <label><input type="radio" name="ssid" value="{{.SSID}}" required{{if .InUse}} checked{{end}}>
+      <span><strong>{{.SSID}}</strong> · {{.Strength}}{{if .Open}} · no password{{end}}</span></label>
+    {{end}}
+    <label><input type="radio" name="ssid" value="" required{{if not .Networks}} checked{{end}}>
+      <span>Another network: <input name="other_ssid" maxlength="32" autocapitalize="off" autocorrect="off" aria-label="The network's name"></span></label>
+  </fieldset>
+  {{if .ScanErr}}<p class="hint">Couldn't list the networks in range ({{.ScanErr}}): type yours.</p>{{end}}
+  <label for="wifi_password">Its password</label>
+  <input id="wifi_password" name="password" type="password" autocomplete="off" maxlength="64">
+  <label><input type="checkbox" name="later" value="yes"> It isn't here: save it, and join it when it's in range
+    (for a unit going to another home)</label>
+  <button type="submit">Join</button>
+</form>
+{{end}}

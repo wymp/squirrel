@@ -109,6 +109,8 @@ type Server struct {
 	Syncthing func() *syncthing.Client
 	// FactoryReset resets the unit to setup mode, through the helper (task 0018); nil turns it off.
 	FactoryReset func(ctx context.Context, keySuffix string, erase bool) error
+	// WiFi is the unit's Wi-Fi (task 0015): the setup network, joining networks; nil without one.
+	WiFi WiFiOps
 	// UnitKey is the helper's unit-key operations: the card on the boot partition, and rotation (task 0047); nil
 	// turns the page off.
 	UnitKey UnitKeyOps
@@ -214,6 +216,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("GET /settings/notifications", s.requireLogin(http.HandlerFunc(s.notificationsPage)))
 	mux.Handle("POST /settings/notifications", s.requireLogin(http.HandlerFunc(s.saveNotifications)))
 	mux.HandleFunc("GET /metrics", s.metrics)
+	mux.Handle("GET /settings/network", s.requireLogin(http.HandlerFunc(s.networkPage)))
+	mux.Handle("POST /settings/network/join", s.requireLogin(http.HandlerFunc(s.joinWiFi)))
+	mux.Handle("POST /settings/network/forget", s.requireLogin(http.HandlerFunc(s.forgetWiFi)))
 	mux.Handle("GET /settings/ssh", s.requireLogin(http.HandlerFunc(s.sshPage)))
 	mux.Handle("POST /settings/ssh/keys", s.requireLogin(http.HandlerFunc(s.addSSHKey)))
 	mux.Handle("GET /settings/unit-key", s.requireLogin(http.HandlerFunc(s.unitKeyPage)))
@@ -227,12 +232,19 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("POST /settings/reset", s.requireLogin(http.HandlerFunc(s.factoryReset)))
 	mux.Handle("GET /settings/password", s.requireLogin(http.HandlerFunc(s.passwordPage)))
 	mux.Handle("POST /settings/password", s.requireLogin(http.HandlerFunc(s.changePassword)))
-	return s.secure(mux), nil
+	setupNet := s.setupNetworkHandler(static)
+	return s.secure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fromSetupNetwork(r) {
+			setupNet.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})), nil
 }
 
 func (s *Server) parse() error {
 	s.pages = map[string]*template.Template{}
-	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices", "hubtarget", "offcopy", "unitkey", "ssh"} {
+	for _, page := range []string{"login", "overview", "syncthing", "password", "public", "backups", "source", "notifications", "setup", "storage", "updates", "stimport", "recovery", "restore", "reset", "devices", "hubtarget", "offcopy", "unitkey", "ssh", "network"} {
 		t, err := template.New("layout.html").Funcs(template.FuncMap{
 			"since":       func(t time.Time) string { return time.Since(t).Round(time.Second).String() },
 			"policy":      describePolicy,
@@ -472,6 +484,7 @@ type pageData struct {
 	Cert         *caddy.CertState
 	OffCopy      *copyData
 	UnitKey      *unitKeyData
+	Network      *networkData
 	SSH          *sshData
 	// Storage.
 	Pool       *storage.Status

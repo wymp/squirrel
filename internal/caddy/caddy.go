@@ -23,6 +23,7 @@ import (
 	"text/template"
 
 	"github.com/wymp/squirrel/internal/config"
+	"github.com/wymp/squirrel/internal/wifi"
 )
 
 // Paths and addresses on a unit.
@@ -50,7 +51,14 @@ type Site struct {
 	HTTPSPort int    // 443 on a unit
 	HTTPPort  int    // 80 on a unit (redirects to HTTPS)
 	ACMECA    string // "" for Let's Encrypt's production directory
+	// SetupNetwork serves the Wi-Fi page over plain HTTP to phones on the setup network (task 0015), whatever they
+	// asked for, so their captive-portal sheet opens it.
+	SetupNetwork bool
 }
+
+// SetupNetworkHeader marks a request from a phone on the setup network. Caddy sets it only for those, and removes it
+// from every other request, so the manager can trust it.
+const SetupNetworkHeader = "X-Squirrel-Setup-Network"
 
 var (
 	unitRE  = regexp.MustCompile(`^squirrel-[0-9a-f]{8}$`)
@@ -123,6 +131,8 @@ var caddyfile = template.Must(template.New("Caddyfile").Parse(`# Written by squi
 }
 
 (squirrel) {
+	# Only the setup network's site may say a request came from it.
+	request_header -{{.SetupHeader}}
 {{- if .SyncthingAPIKey}}
 	# Syncthing's GUI behind the dashboard's login; Caddy adds the API key (S10). /syncthing itself is the dashboard's
 	# page that frames it.
@@ -173,6 +183,23 @@ var caddyfile = template.Must(template.New("Caddyfile").Parse(`# Written by squi
 	tls internal
 	import squirrel
 }
+{{- if .SetupNetwork}}
+
+# The setup network (task 0015): a phone that joined it gets the Wi-Fi page, over plain HTTP, whatever it asked for, so
+# its captive-portal sheet opens it. Nobody else reaches the manager this way.
+http:// {
+	@setup remote_ip {{.SetupSubnet}}
+	handle @setup {
+		reverse_proxy {{.Manager}} {
+			header_up {{.SetupHeader}} 1
+		}
+	}
+	handle {
+		request_header -{{.SetupHeader}}
+		redir https://{host}{uri} 308
+	}
+}
+{{- end}}
 {{- if .PublicName}}
 
 # The public name, with a Let's Encrypt certificate through DuckDNS (DNS-01, so any external port works).
@@ -198,7 +225,8 @@ func Render(s Site) ([]byte, error) {
 	data := struct {
 		Site
 		Manager, Syncthing, RestServer string
-	}{s, Manager, Syncthing, RestServer}
+		SetupHeader, SetupSubnet       string
+	}{s, Manager, Syncthing, RestServer, SetupNetworkHeader, wifi.SetupSubnet}
 	if err := caddyfile.Execute(&buf, data); err != nil {
 		return nil, err
 	}

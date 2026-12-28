@@ -12,7 +12,8 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
 ## Next
 
 1. **Hardware: the author's new Pi 4 (a hub) and Pi 3 (a target) are flashed with stock Raspberry Pi OS Lite and
-   ready for spikes until they go into service; their drives come later.** Spikes 0002 (the setup network), 0003,
+   ready for spikes until they go into service; their drives come later.** Spikes 0002 (the setup network, now built as 0015: the access point, the captive portal on an iPhone and an Android
+   phone, joining and the fallback), 0003,
    0004's Pi 3 numbers, 0007's memory check (the Pi 3 as a target: restic's memory during a prune), 0008, and 0023's
    cipher benchmark; then the "done when" runs of 0067 and 0014 on real Raspberry Pi OS Lite, including the `.local`
    alias on a renamed Pi (0010) and a port scan in each mode (0013).
@@ -24,7 +25,7 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    0010.
 3. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
    **Add a device** alone (0030); a hub with real targets, their settings and space (0043); relaying (0041) behind a
-   real router, with the Pi 3's throughput through the tunnel; the wizard's network step (0016, with 0015); a real
+   real router, with the Pi 3's throughput through the tunnel; a real
    drive prepared and restarted (0020), an offline copy to a real USB drive (0038), SMART health (0024), the cipher
    benchmark (0023), and a certificate renewal seen live (0026).
 

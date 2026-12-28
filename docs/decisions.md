@@ -207,11 +207,17 @@ Email, push notifications (ntfy) and webhooks, with optional Home Assistant inte
 *Origin:* the author first routed alerts through Home Assistant, later moved monitoring alerts to ntfy; most owners
 run neither.
 
-## S15: Setup network only in setup mode, with automatic fallback (Proposed)
+## S15: Setup network only when needed, with automatic fallback (Accepted)
 
-The unit broadcasts its setup network only while in setup mode. The Pi's Wi-Fi chip can't reliably act as an access
-point and join another network at the same time. If the unit can't join the configured network after setup, it returns
-to setup mode on its own.
+The unit broadcasts its setup network only when it needs one: during setup whenever it isn't on Wi-Fi (even with
+Ethernet), and after setup once it has been offline for 5 minutes. The Pi's Wi-Fi chip can't reliably act as an access
+point and join another network at the same time, so the unit is one or the other, and steps aside from the setup
+network now and then to retry networks it knows. If it can't join the chosen network, the setup network comes back
+and says why. The setup network serves only the Wi-Fi page, over plain HTTP, without a login: joining it needed the
+setup code. Everything else (the login, the password, the wizard) stays on HTTPS on the home network.
+
+**History:**
+- 2026-12-27: Accepted as built (task 0015). Also raised after setup as a rescue, and limited to the Wi-Fi page.
 
 ## S16: Raspberry Pi OS Lite, 64-bit (Accepted)
 

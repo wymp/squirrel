@@ -45,6 +45,7 @@ import (
 	"github.com/wymp/squirrel/internal/usage"
 	"github.com/wymp/squirrel/internal/version"
 	"github.com/wymp/squirrel/internal/web"
+	"github.com/wymp/squirrel/internal/wifi"
 )
 
 func main() {
@@ -226,6 +227,13 @@ func main() {
 		Alerts:       alertsRec.Sources.Current,
 		Certificate:  certs.State,
 	}
+	// The setup network (task 0015, S15): up while the unit is being set up or has lost its network.
+	wifiSup := &wifi.Supervisor{
+		Ops:           wifiOps{system},
+		SetupComplete: func() bool { return store.Get().Unit.SetupComplete },
+		OnChange:      func() { runner.Trigger() },
+		Log:           log.With("component", "wifi"),
+	}
 	runner = reconcile.NewRunner(*interval,
 		// First: whether the volume the others use is up.
 		storageRec,
@@ -251,6 +259,8 @@ func main() {
 			File:     *caddyfile,
 			Validate: caddy.ExecValidator(*caddyBinary),
 			Certs:    certs,
+			// The setup network's phones reach the Wi-Fi page through Caddy (task 0015).
+			SetupNetwork: wifiSup.SetupNetworkOn,
 		},
 		updatesRec,
 		usageRec,
@@ -259,6 +269,7 @@ func main() {
 	)
 	store.Subscribe(func(*config.Document) { runner.Trigger(); targetSpace.Trigger() })
 	go runner.Run(ctx)
+	go wifiSup.Run(ctx)
 	// A drive pulled from a running unit is noticed within half a minute, not at the next pass (task 0022).
 	go func() {
 		t := time.NewTicker(30 * time.Second)
@@ -319,6 +330,7 @@ func main() {
 		FactoryReset:    system.FactoryReset,
 		UnitKey:         system,
 		SSH:             sshOps{system},
+		WiFi:            webWiFi{wifiSup, system},
 		Health:          func() metrics.Health { return metrics.ReadHealth("", "") },
 		Syncthing: func() *syncthing.Client {
 			key, _ := secrets.Get(syncthing.APIKeySecret)
@@ -506,3 +518,20 @@ func (o sshOps) SSHKeys(ctx context.Context) (web.SSHState, error) {
 	k, err := o.System.SSHKeys(ctx)
 	return web.SSHState{User: k.User, Active: k.Active, Keys: k.Keys}, err
 }
+
+// wifiOps gives the Wi-Fi supervisor the helper's operations in its terms.
+type wifiOps struct{ helper.System }
+
+func (o wifiOps) WiFiStatus(ctx context.Context) (wifi.Status, string, error) {
+	st, err := o.System.WiFiStatus(ctx)
+	return st.Status, st.Saved, err
+}
+
+// webWiFi is the dashboard's Wi-Fi: the supervisor, plus the helper's scan and forget.
+type webWiFi struct {
+	*wifi.Supervisor
+	system helper.System
+}
+
+func (w webWiFi) Scan(ctx context.Context) ([]wifi.Network, error) { return w.system.WiFiScan(ctx) }
+func (w webWiFi) Forget(ctx context.Context) error                 { return w.system.ForgetWiFi(ctx) }

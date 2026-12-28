@@ -117,18 +117,26 @@ every change and on boot.
 
 | Mode | When | Exposes |
 |---|---|---|
-| **Setup** | Not yet configured, or a recovery trigger is present (§10) | Its own setup Wi-Fi network (WPA2, setup code) with a captive portal that opens the wizard. No other network access |
+| **Setup** | Not yet configured, or a recovery trigger is present (§10) | Its own setup Wi-Fi network (WPA2, setup code) whenever it isn't on Wi-Fi, with a captive portal that opens the Wi-Fi page; the dashboard and wizard on the LAN |
 | **Running** | Configured, with one or both capabilities | Depends on the capabilities (§5): a hub serves its dashboard publicly; a target-only unit serves its dashboard and rest-server on the LAN, and to the owner's hub through its tunnel |
 
-**Leaving setup mode:** the wizard saves the configuration, the unit restarts and joins the chosen network. If it
-can't (wrong Wi-Fi password, cable unplugged), it **falls back to setup mode** after a timeout and the wizard shows what
-failed. With no screen, this is the only way the owner can find out.
+**Getting on the network** (task 0015): a unit on Ethernet is reachable at once. A unit without Wi-Fi raises its
+setup network a minute after boot; the owner joins it with a phone (the card's QR code), picks the home network on
+the page that opens, and the unit leaves the setup network to join it. If it can't (wrong password, out of range), the
+setup network comes back and the page says what failed. With no screen, this is the only way the owner can find out.
+The rest of the wizard happens over HTTPS on the home network. After setup, a unit offline for 5 minutes raises the
+setup network again so the owner can give it a new network.
 
 ## 5. Networking and access
 
-- **Setup network** *(spike)*: NetworkManager runs an access point named `squirrel-xxxxxxxx`, secured with the setup
-  code. dnsmasq answers every DNS name with the unit's address, so phones show the "sign in to network" page (captive
-  portal) automatically. Access-point mode is used only in setup mode; client mode the rest of the time.
+- **Setup network** (task 0015; the phone checks are spike 0002): NetworkManager runs an access point named
+  `squirrel-xxxxxxxx`, secured with the setup code, at `10.42.0.1`. dnsmasq answers every DNS name with that address
+  and sends the captive-portal URL (DHCP option 114), so phones show the "sign in to network" page automatically.
+  The radio is either an access point or a client, never both (S15). Caddy serves the setup subnet a plain-HTTP site
+  that reaches only the manager's Wi-Fi page, with no login (joining took the setup code); the header that marks those
+  requests is stripped from every other one. When the page asks, the unit joins the chosen network (or saves it to
+  join when in range). With nobody on the setup network for 10 minutes, it steps aside for 90 seconds to retry known
+  networks. Profiles are NetworkManager keyfiles written by the helper; passwords never pass on a command line.
 - **LAN:** the dashboard is always reachable at `https://squirrel-xxxxxxxx.local` (a certificate the unit signs
   itself on the LAN; a trusted certificate on the public name). Plain HTTP redirects to HTTPS.
 - **How Caddy is configured** (task 0026): the manager renders a Caddyfile from the configuration document (every

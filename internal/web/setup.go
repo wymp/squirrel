@@ -14,13 +14,14 @@ import (
 // configuration document, through the same forms the settings pages use; finishing sets unit.setup_complete.
 
 var setupSteps = map[string]string{
-	"":       "Welcome",
-	"role":   "What it's for",
-	"ssh":    "SSH",
-	"drive":  "The drive",
-	"public": "Public address",
-	"pair":   "Your hub",
-	"done":   "Summary",
+	"":        "Welcome",
+	"network": "Network",
+	"role":    "What it's for",
+	"ssh":     "SSH",
+	"drive":   "The drive",
+	"public":  "Public address",
+	"pair":    "Your hub",
+	"done":    "Summary",
 }
 
 func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,19 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, status int,
 		d.Public = *form
 	}
 	switch step {
+	case "":
+		d.Next = "/setup?step=role"
+		if s.WiFi != nil {
+			d.Next = "/setup?step=network"
+		}
+	case "network":
+		if s.WiFi == nil {
+			http.Redirect(w, r, "/setup?step=role", http.StatusSeeOther)
+			return
+		}
+		d.Network = s.networkData(r.Context(), false)
+		d.Network.Next = "/setup?step=role"
+		d.Next = "/setup?step=role"
 	case "ssh":
 		if s.SSH == nil {
 			http.Redirect(w, r, "/setup?step=drive", http.StatusSeeOther)

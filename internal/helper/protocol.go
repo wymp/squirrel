@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/wymp/squirrel/internal/sshkeys"
+	"github.com/wymp/squirrel/internal/wifi"
 	"net"
 	"time"
 )
@@ -129,6 +130,39 @@ func (*FirewallArgs) Validate() error { return nil }
 // FirewallResult is firewall.apply's answer: whether the table was (re)loaded.
 type FirewallResult struct {
 	Loaded bool `json:"loaded"`
+}
+
+// WiFiStatus is wifi.status's answer: NetworkManager's view, and the network the owner chose ("" if none).
+type WiFiStatus struct {
+	wifi.Status
+	Saved string `json:"saved,omitempty"`
+}
+
+// WiFiNetworks is wifi.scan's answer, strongest first.
+type WiFiNetworks struct {
+	Networks []wifi.Network `json:"networks"`
+}
+
+// SetupNetworkArgs turns the setup network on or off.
+type SetupNetworkArgs struct {
+	On bool `json:"on"`
+}
+
+// Validate implements argsPtr.
+func (*SetupNetworkArgs) Validate() error { return nil }
+
+// WiFiJoinArgs is the network the owner chose: joined now, or saved for when it's in range (Later).
+type WiFiJoinArgs struct {
+	wifi.Choice
+	Later bool `json:"later,omitempty"`
+}
+
+// Validate implements argsPtr.
+func (a *WiFiJoinArgs) Validate() error { return a.Choice.Validate() }
+
+// Redacted implements Redacter: the audit log never holds a Wi-Fi password.
+func (a *WiFiJoinArgs) Redacted() any {
+	return map[string]any{"ssid": a.SSID, "password": "[redacted]", "wpa3": a.WPA3, "later": a.Later}
 }
 
 // SSHKeys is ssh.keys's answer: the owner's login user, whether sshd runs, and the keys it accepts.

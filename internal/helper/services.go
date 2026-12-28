@@ -7,6 +7,7 @@ import (
 	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/storage"
 	"github.com/wymp/squirrel/internal/syncthing"
+	"github.com/wymp/squirrel/internal/wifi"
 )
 
 // Services controls squirrel's systemd services through the helper, for reconcilers.
@@ -181,6 +182,37 @@ func (s System) PublishAlias(ctx context.Context) (hostname.AliasResult, error) 
 	var r hostname.AliasResult
 	err := s.Client.Call(ctx, "mdns.alias", NoArgs{}, &r)
 	return r, err
+}
+
+// WiFiStatus is the unit's network, as NetworkManager sees it (task 0015).
+func (s System) WiFiStatus(ctx context.Context) (WiFiStatus, error) {
+	var st WiFiStatus
+	err := s.Client.Call(ctx, "wifi.status", NoArgs{}, &st)
+	return st, err
+}
+
+// WiFiScan lists the Wi-Fi networks in range (from before the setup network came up, while it's up).
+func (s System) WiFiScan(ctx context.Context) ([]wifi.Network, error) {
+	var n WiFiNetworks
+	err := s.Client.Call(ctx, "wifi.scan", NoArgs{}, &n)
+	return n.Networks, err
+}
+
+// SetupNetwork turns the setup network on or off.
+func (s System) SetupNetwork(ctx context.Context, on bool) error {
+	return s.Client.Call(ctx, "wifi.setup-network", SetupNetworkArgs{On: on}, nil)
+}
+
+// JoinWiFi makes c the unit's Wi-Fi, now or when it's in range (later). It takes up to about two minutes.
+func (s System) JoinWiFi(ctx context.Context, c wifi.Choice, later bool) (wifi.JoinResult, error) {
+	var r wifi.JoinResult
+	err := s.Client.Call(ctx, "wifi.join", WiFiJoinArgs{Choice: c, Later: later}, &r)
+	return r, err
+}
+
+// ForgetWiFi removes the network the owner chose.
+func (s System) ForgetWiFi(ctx context.Context) error {
+	return s.Client.Call(ctx, "wifi.forget", NoArgs{}, nil)
 }
 
 // SSHKeys lists the owner's SSH keys, their login user, and whether sshd runs (task 0013).

@@ -51,6 +51,8 @@ type Reconciler struct {
 	ACMECA    string
 	// Certs watches the public certificate (nil: not watched).
 	Certs *CertCheck
+	// SetupNetwork reports whether the setup network is up, so its phones get the Wi-Fi page (nil: never).
+	SetupNetwork func() bool
 }
 
 // Name implements reconcile.Reconciler.
@@ -75,6 +77,7 @@ func (r *Reconciler) Site() Site {
 		s.SyncthingAPIKey, _ = r.Secrets.Get(SyncthingKeySecret)
 	}
 	s.Target = doc.Capabilities.BackupTarget
+	s.SetupNetwork = r.SetupNetwork != nil && r.SetupNetwork()
 	return s
 }
 

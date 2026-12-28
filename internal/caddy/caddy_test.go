@@ -96,7 +96,9 @@ func TestValidateWithCaddy(t *testing.T) {
 	s.SyncthingAPIKey = "stkey_0123456789abcdef"
 	s.PublicName, s.DuckDNS, s.DuckDNSToken = "files.example.com", "home", "0f1e2d3c-aaaa-bbbb-cccc-0123456789ab"
 	s.Target = true
-	for _, site := range []Site{base(), s} {
+	setup := base()
+	setup.SetupNetwork = true
+	for _, site := range []Site{base(), s, setup} {
 		out, err := Render(site)
 		if err != nil {
 			t.Fatal(err)
@@ -186,5 +188,24 @@ func TestReconciler(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(file); string(after) != string(before) {
 		t.Error("invalid Caddyfile written")
+	}
+}
+
+func TestSetupNetworkSite(t *testing.T) {
+	s := base()
+	out, _ := Render(s)
+	if strings.Contains(string(out), "http:// {") {
+		t.Error("the setup network's site without the setup network")
+	}
+	s.SetupNetwork = true
+	out, err := Render(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"http:// {", "@setup remote_ip 10.42.0.0/24", "header_up X-Squirrel-Setup-Network 1",
+		"request_header -X-Squirrel-Setup-Network"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
 	}
 }

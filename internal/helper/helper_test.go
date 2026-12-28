@@ -20,6 +20,7 @@ import (
 	"github.com/wymp/squirrel/internal/hostname"
 	"github.com/wymp/squirrel/internal/provision"
 	"github.com/wymp/squirrel/internal/storage"
+	"github.com/wymp/squirrel/internal/wifi"
 )
 
 type fakeRunner struct {
@@ -610,5 +611,54 @@ func TestMDNSAlias(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(h.env.Alias.HostsFile); !strings.Contains(string(data), "192.168.1.20 squirrel-ab12cd34.local") {
 		t.Errorf("hosts:\n%s", data)
+	}
+}
+
+func TestWiFiOps(t *testing.T) {
+	h := start(t, me())
+	withBundle(t, h)
+	dir := t.TempDir()
+	devices := "wlan0:wifi:disconnected:\n"
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		a := strings.Join(args, " ")
+		switch {
+		case strings.Contains(a, "device status"):
+			return []byte(devices), nil
+		case strings.Contains(a, "connection up "+wifi.SetupProfile):
+			devices = "wlan0:wifi:connected:" + wifi.SetupProfile + "\n"
+		case strings.Contains(a, "connection up "+wifi.ClientProfile):
+			devices = "wlan0:wifi:connected:" + wifi.ClientProfile + "\n"
+		}
+		return nil, nil
+	}
+	h.env.WiFi = &wifi.System{Run: run, ProfilesDir: filepath.Join(dir, "profiles"), DnsmasqDir: filepath.Join(dir, "dnsmasq")}
+	if err := call(t, h, "wifi.setup-network", SetupNetworkArgs{On: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := provision.Load(filepath.Join(h.env.IdentityDir, provision.StateFile))
+	k, _ := b.Key()
+	profile, _ := os.ReadFile(filepath.Join(dir, "profiles", wifi.SetupProfile+".nmconnection"))
+	if !strings.Contains(string(profile), "psk="+k.SetupCode()+"\n") {
+		t.Errorf("the setup network doesn't use the setup code:\n%s", profile)
+	}
+	var st WiFiStatus
+	if err := call(t, h, "wifi.status", NoArgs{}, &st); err != nil || !st.SetupNetwork {
+		t.Errorf("status: %+v %v", st, err)
+	}
+	var r wifi.JoinResult
+	if err := call(t, h, "wifi.join", WiFiJoinArgs{Choice: wifi.Choice{SSID: "Home", Password: "correct horse"}}, &r); err != nil || !r.Joined {
+		t.Fatalf("join: %+v %v", r, err)
+	}
+	if err := call(t, h, "wifi.status", NoArgs{}, &st); err != nil || st.Client != wifi.ClientProfile || st.Saved != "Home" {
+		t.Errorf("after joining: %+v %v", st, err)
+	}
+	if log := h.auditLog(); strings.Contains(log, "correct horse") || strings.Contains(log, k.SetupCode()) {
+		t.Errorf("a secret is in the audit log:\n%s", log)
+	}
+	if log := h.auditLog(); strings.Contains(log, "op=wifi.status") || !strings.Contains(log, "op=wifi.join") {
+		t.Errorf("the status poll should be quiet, the join audited:\n%s", log)
+	}
+	if err := call(t, h, "wifi.join", WiFiJoinArgs{Choice: wifi.Choice{SSID: "Home", Password: "short"}}, nil); err == nil {
+		t.Error("a 5-character password was accepted")
 	}
 }

@@ -37,6 +37,12 @@ depends:
   - e2fsprogs
   # LVM loads dm-raid with modprobe for a mirror (task 0058).
   - kmod
+# The setup network (task 0015): NetworkManager runs it (Raspberry Pi OS has it; it isn't pulled in here, since on
+# another system it could take over the network), with its dnsmasq for addresses and DNS; iw counts the phones on it.
+# Without NetworkManager, a unit simply has no setup network.
+recommends:
+  - dnsmasq-base
+  - iw
 
 contents:
   - src: bin/linux-${ARCH}/squirrel-manager

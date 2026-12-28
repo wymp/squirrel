@@ -5,7 +5,24 @@
   <h1>Welcome</h1>
   <p>This is <strong>{{.Unit}}</strong>, the name on your unit card. A few questions and it's ready: what it's for,
   then how it's reached from outside your home.</p>
-  <p><a class="button" href="/setup?step=role">Start</a></p>
+  <p><a class="button" href="{{.Next}}">Start</a></p>
+
+  {{else if eq .Step "network"}}
+  <h1>Network</h1>
+  {{with .Network}}
+  {{template "networkstatus" .}}
+  {{if .Status.Connected}}
+  <p><a class="button" href="{{$.Next}}">Next</a></p>
+  {{if .Status.WiFi}}
+  <details>
+    <summary>Add a Wi-Fi network: another one here, or the one at the home it's going to</summary>
+    {{template "wifiform" .}}
+  </details>
+  {{end}}
+  {{else}}
+  {{template "wifiform" .}}
+  {{end}}
+  {{end}}
 
   {{else if eq .Step "role"}}
   <h1>What it's for</h1>

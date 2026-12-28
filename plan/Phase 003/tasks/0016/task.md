@@ -36,8 +36,7 @@ Each capability combination can be set up end to end from a phone, writing only 
   outside `next` ignored, finishing without a role refused); the pages checked at a phone's width in a browser.
 - **The drive step** (with 0020): after choosing what the unit is for, the same form as Settings → Storage: pick a
   drive, confirm erasing it, type the unit key's last characters.
-- **Left:** the network step (Wi-Fi scan and choice, Ethernet detected: needs 0015's helper operations), adopting an
-  existing drive (0021), leaving setup mode for the real network (§4), and showing which local address and port to forward.
+- **Left:** adopting an existing drive (0021), and showing which local address and port to forward.
 
 
 ## Progress (2026-12-27)
@@ -45,3 +44,6 @@ Each capability combination can be set up end to end from a phone, writing only 
   is on the SD card and offers, ticked, to remove it as setup finishes; the owner confirms with the unit key's last
   characters, as on Settings → Unit key. Wrong or missing characters leave the card and setup unfinished; unticked,
   setup finishes and Settings → Unit key keeps flagging the card.
+- **The network step** (with 0015): after the welcome, on a unit with Wi-Fi, the unit's connection (Ethernet,
+  Wi-Fi and its network), the networks in range, and a form to join one or save it for later. The setup network's
+  own page is the same form, served without a login to phones joined to it.

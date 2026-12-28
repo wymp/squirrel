@@ -1,0 +1,34 @@
+{{define "content"}}
+{{with .Network}}
+{{if not .OnSetupNetwork}}{{template "settingsnav" $}}{{end}}
+<section class="card narrow">
+  {{if .Joining}}
+  <h1>Joining {{.Joining}}</h1>
+  {{if .OnSetupNetwork}}
+  <ol>
+    <li>In a moment, {{$.Unit}} leaves this setup network for <strong>{{.Joining}}</strong>, and your phone goes back
+    to its usual Wi-Fi. If it doesn't, join <strong>{{.Joining}}</strong> yourself.</li>
+    <li>Then open <strong>https://{{$.Unit}}.local</strong> to finish setting up. Your browser warns about the
+    certificate the first time: the unit signs its own.</li>
+  </ol>
+  <p class="hint">If the unit can't join {{.Joining}} (a mistyped password, say), it brings this setup network back
+  within two minutes: join <strong>{{$.Unit}}</strong> again to see why.</p>
+  {{else}}
+  <p>{{$.Unit}} is joining <strong>{{.Joining}}</strong>. If this device reaches it over another network, this page
+  stops answering: once this device is on {{.Joining}} too, open <a href="https://{{$.Unit}}.local/settings/network">https://{{$.Unit}}.local</a>.</p>
+  <p class="hint">If it can't join, it stays on (or goes back to) the network it had, and this page says why.</p>
+  {{end}}
+
+  {{else}}
+  <h1>{{if .OnSetupNetwork}}Connect {{$.Unit}} to your Wi-Fi{{else}}Network{{end}}</h1>
+  {{template "networkstatus" .}}
+  {{if .Status.WiFi}}{{template "wifiform" .}}{{else}}<p class="hint">This unit has no Wi-Fi: it's connected by its cable.</p>{{end}}
+  {{if and .Saved (not .OnSetupNetwork)}}
+  <form method="post" action="/settings/network/forget" class="inline">
+    <button type="submit" class="secondary">Forget {{.Saved}}</button>
+  </form>
+  {{end}}
+  {{end}}
+</section>
+{{end}}
+{{end}}

@@ -38,6 +38,12 @@ There's no ready-made image yet either: install it on Raspberry Pi OS.
 4. Open `https://squirrel-xxxxxxxx.local` (your browser will warn about the certificate the first time: the unit
    signs its own), log in with the setup code, and follow the setup.
 
+**Wi-Fi without a screen:** a unit that isn't on Wi-Fi broadcasts its own network, named after its ID, a minute
+after it starts (during setup, or after setup once it has been offline for 5 minutes). Join it with a phone (the
+card's QR code, or the setup code as the password) and a page opens to pick your Wi-Fi network; the unit then leaves
+its network to join yours, or brings its network back and says why it couldn't. **Save for later** keeps a network
+for a unit you're setting up somewhere else. Settings → Network does the same from the dashboard.
+
 Packages update themselves from then on. Uninstall with `sudo apt purge squirrel squirrel-archive-keyring`.
 
 ### Giving units their identity on another computer

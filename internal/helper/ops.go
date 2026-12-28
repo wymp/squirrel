@@ -21,6 +21,7 @@ import (
 	"github.com/wymp/squirrel/internal/syncthing"
 	"github.com/wymp/squirrel/internal/unitkey"
 	"github.com/wymp/squirrel/internal/version"
+	"github.com/wymp/squirrel/internal/wifi"
 )
 
 // Runner runs a program with fixed arguments: never a shell. Tests replace it.
@@ -67,6 +68,29 @@ type Env struct {
 	Passwd       string                   // /etc/passwd, for the owner's login user (SSH keys); "" for /etc/passwd
 	FirewallFile string                   // squirrel's nftables ruleset; "" for firewall.RulesFile
 	Alias        *hostname.AliasSystem    // the unit ID's .local alias; nil for the real system
+	WiFi         *wifi.System             // NetworkManager's files; nil for the real system
+}
+
+// wifiSystem is NetworkManager's places on a unit, unless a test set its own.
+func (env *Env) wifiSystem() wifi.System {
+	if env.WiFi != nil {
+		return *env.WiFi
+	}
+	return wifi.System{Run: env.Run.Run, ProfilesDir: wifi.ProfilesDir, DnsmasqDir: wifi.DnsmasqDir,
+		ScanCache: filepath.Join(or(env.RunDir, "/run"), "squirrel-wifi-scan.json")}
+}
+
+// setupNetworkIdentity is the setup network's name and passphrase: the unit ID and its setup code (S25).
+func setupNetworkIdentity(env *Env) (unitID, code string, err error) {
+	b, err := provision.Load(filepath.Join(env.IdentityDir, provision.StateFile))
+	if err != nil {
+		return "", "", err
+	}
+	k, err := b.Key()
+	if err != nil {
+		return "", "", err
+	}
+	return string(b.UnitID), k.SetupCode(), nil
 }
 
 // Systemctl is systemctl's path on Debian.
@@ -160,6 +184,47 @@ func Ops(env *Env) []Op {
 				}
 			}
 			return hostname.PublishAlias(*sys, string(pub.UnitID))
+		}),
+		// Wi-Fi (task 0015, S15): the unit's network, the setup network a phone joins to choose the home Wi-Fi, and
+		// joining it. The setup code stays here: the manager asks for the setup network, not for its passphrase.
+		Define("wifi.status", false, func(ctx context.Context, _ *NoArgs) (any, error) {
+			if env.WiFi == nil {
+				if _, err := os.Stat(wifi.Nmcli); err != nil {
+					return WiFiStatus{}, nil // no NetworkManager: no Wi-Fi squirrel can manage
+				}
+			}
+			sys := env.wifiSystem()
+			st, err := wifi.GetStatus(ctx, sys)
+			return WiFiStatus{Status: st, Saved: wifi.Saved(sys)}, err
+		}).Quietly(), // the manager checks every 10 seconds
+		Define("wifi.scan", false, func(ctx context.Context, _ *NoArgs) (any, error) {
+			sys := env.wifiSystem()
+			st, err := wifi.GetStatus(ctx, sys)
+			if err != nil {
+				return nil, err
+			}
+			nets, err := wifi.Scan(ctx, sys, st)
+			return WiFiNetworks{Networks: nets}, err
+		}),
+		Define("wifi.setup-network", true, func(ctx context.Context, a *SetupNetworkArgs) (any, error) {
+			if !a.On {
+				return nil, wifi.StopSetup(ctx, env.wifiSystem())
+			}
+			id, code, err := setupNetworkIdentity(env)
+			if err != nil {
+				return nil, err
+			}
+			return nil, wifi.StartSetup(ctx, env.wifiSystem(), id, code)
+		}),
+		Define("wifi.join", true, func(ctx context.Context, a *WiFiJoinArgs) (any, error) {
+			id, code, err := setupNetworkIdentity(env)
+			if err != nil {
+				return nil, err
+			}
+			return wifi.Join(ctx, env.wifiSystem(), a.Choice, a.Later, id, code)
+		}),
+		Define("wifi.forget", true, func(ctx context.Context, _ *NoArgs) (any, error) {
+			return nil, wifi.Forget(ctx, env.wifiSystem())
 		}),
 		Define("firewall.apply", true, func(ctx context.Context, a *FirewallArgs) (any, error) {
 			loaded, err := firewall.Apply(ctx, env.Run.Run, or(env.FirewallFile, firewall.RulesFile), firewall.Mode{Hub: a.Hub})
