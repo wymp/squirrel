@@ -32,6 +32,23 @@ build-arm64:
 clean:
 	rm -rf bin build dist
 
+# squirrel-provision on its own, for the computers that provision units (a factory's, a self-builder's): archives for
+# Linux, macOS and Windows in dist/provision/, with SHA256SUMS.
+PROVISION_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+.PHONY: provision-dist
+provision-dist:
+	rm -rf dist/provision && mkdir -p dist/provision
+	@for t in $(PROVISION_TARGETS); do \
+		os=$${t%/*}; arch=$${t#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+		name=squirrel-provision_$(DEB_VERSION)_$${os}_$${arch}; dir=build/provision/$$name; \
+		rm -rf $$dir && mkdir -p $$dir && \
+		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $$dir/squirrel-provision$$ext ./cmd/squirrel-provision && \
+		cp LICENSE packaging/provision/README.txt $$dir/ || exit 1; \
+		if [ $$os = windows ]; then (cd build/provision && zip -qr ../../dist/provision/$$name.zip $$name) || exit 1; \
+		else tar -C build/provision -czf dist/provision/$$name.tar.gz $$name || exit 1; fi; \
+	done
+	cd dist/provision && sha256sum squirrel-provision_* > SHA256SUMS && cat SHA256SUMS
+
 # Debian package: make deb ARCH=arm64 (default) or ARCH=amd64. Uses Docker's goreleaser/nfpm image. nfpm doesn't
 # expand variables in file paths, so the config is rendered per architecture first.
 ARCH ?= arm64

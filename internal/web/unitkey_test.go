@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/wymp/squirrel/internal/config"
 )
 
 type fakeUnitKey struct {
@@ -86,5 +88,61 @@ func TestUnitKey(t *testing.T) {
 	if w := tt.do(post("/settings/unit-key/rotate", url.Values{"key_suffix": {"ABCD"}, "confirm": {"yes"}}, sess)); w.Code != http.StatusInternalServerError ||
 		!strings.Contains(w.Body.String(), "The unit has its new key") {
 		t.Errorf("partial: %d", w.Code)
+	}
+}
+
+func TestSetupRemovesCard(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	uk := &fakeUnitKey{onBoot: true}
+	tt.srv.UnitKey = uk
+	if _, err := tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.BackupTarget = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done := tt.do(req{method: "GET", path: "/setup?step=done", cookie: sess}).Body.String()
+	if !strings.Contains(done, "Your unit card is still on the SD card") || !strings.Contains(done, `name="remove_card" value="yes" checked`) {
+		t.Fatalf("summary doesn't offer to remove the card:\n%s", done)
+	}
+	// Ticked, but without the characters: nothing happens.
+	if w := tt.do(post("/setup/finish", url.Values{"remove_card": {"yes"}}, sess)); w.Code != http.StatusBadRequest ||
+		uk.removed != 0 || tt.srv.Config.Get().Unit.SetupComplete {
+		t.Errorf("no characters: %d", w.Code)
+	}
+	// The wrong characters: the card stays, and setup isn't finished.
+	if w := tt.do(post("/setup/finish", url.Values{"remove_card": {"yes"}, "key_suffix": {"0000"}}, sess)); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "the card is still on the SD card: those aren&#39;t the last characters") ||
+		uk.removed != 0 || tt.srv.Config.Get().Unit.SetupComplete {
+		t.Errorf("wrong characters: %d", w.Code)
+	}
+	if w := tt.do(post("/setup/finish", url.Values{"remove_card": {"yes"}, "key_suffix": {"ABCD"}}, sess)); w.Code != http.StatusSeeOther ||
+		uk.removed != 1 || !tt.srv.Config.Get().Unit.SetupComplete {
+		t.Errorf("finish and remove: %d removed=%d", w.Code, uk.removed)
+	}
+	// With the card gone, the summary doesn't ask.
+	if b := tt.do(req{method: "GET", path: "/setup?step=done", cookie: sess}).Body.String(); strings.Contains(b, "remove_card") {
+		t.Error("still offers to remove the card")
+	}
+}
+
+func TestSetupKeepsCard(t *testing.T) {
+	tt := newTester(t)
+	tt.secrets.Set(PasswordSecret, mustHash(t, goodPw))
+	sess := sessionOf(tt.do(post("/login", url.Values{"secret": {goodPw}}, "")))
+	uk := &fakeUnitKey{onBoot: true}
+	tt.srv.UnitKey = uk
+	if _, err := tt.srv.Config.Update(tt.srv.Config.Get().Revision, func(d *config.Document) error {
+		d.Capabilities.SyncHub = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Unticked: setup finishes and the card stays (Settings → Unit key removes it later).
+	if w := tt.do(post("/setup/finish", url.Values{"key_suffix": {"ABCD"}}, sess)); w.Code != http.StatusSeeOther ||
+		uk.removed != 0 || !tt.srv.Config.Get().Unit.SetupComplete {
+		t.Errorf("finish, keep: %d removed=%d", w.Code, uk.removed)
 	}
 }

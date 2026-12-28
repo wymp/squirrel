@@ -40,3 +40,11 @@ drive key match its printed card, and the boot partition no longer holds any sec
   LUKS2 Adiantum volume formatted with the derived drive key; the boot partition holds no secret afterwards.
 - **Left (step 6):** the wizard's unit-key check (0020), rotation (0047), restoring a replacement unit (0046), and
   running `firstboot` from a systemd unit in the image (0010, 0009).
+
+
+## Progress (2026-12-27)
+- **Standalone downloads:** `make provision-dist` builds `squirrel-provision` for Linux, macOS and Windows (amd64 and
+  arm64), each archive with the license and a README (`packaging/provision/README.txt`), and `SHA256SUMS`. The
+  release workflow signs `SHA256SUMS` with the CI subkey, checks the signature against the repository's keys, and
+  attaches it all to the release, so a factory or self-builder needn't install the `squirrel` package (which would set
+  their computer up as a unit).

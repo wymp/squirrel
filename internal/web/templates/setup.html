@@ -64,7 +64,21 @@
     <dt>Public address</dt><dd>{{with .Doc.Public.URL}}{{.}}{{else}}none: home network only{{end}}</dd>
     {{if .Doc.Capabilities.BackupTarget}}<dt>Hub</dt><dd>{{with .Doc.Target.Relay}}{{.Hub}}, relaying this unit{{else}}{{$hub := ""}}{{range .Doc.Target.Sources}}{{if eq .Kind "hub"}}{{$hub = .Name}}{{end}}{{end}}{{if $hub}}{{$hub}}{{else}}none{{end}}{{end}}</dd>{{end}}
   </dl>
-  <form method="post" action="/setup/finish"><button type="submit">Finish</button></form>
+  <form method="post" action="/setup/finish">
+    {{with .UnitKey}}{{if .CardOnBoot}}
+    <fieldset class="card-removal">
+      <legend>Your unit card is still on the SD card</legend>
+      <p class="hint">The files <code>squirrel-card.html</code> and <code>squirrel-card.txt</code> on the SD card's boot
+      partition hold the unit key, and any computer can read them there. Print the card or save it somewhere safe
+      first: without it, nobody can read this unit's drives on another computer.</p>
+      <label><input type="checkbox" name="remove_card" value="yes" checked> I have my card: remove it from the SD card
+        as setup finishes</label>
+      <label for="finish_suffix">To confirm, the last 4 characters of the unit key, from your card</label>
+      <input id="finish_suffix" name="key_suffix" autocomplete="off" maxlength="9">
+    </fieldset>
+    {{else if .CardErr}}<p class="bad">Couldn't check the SD card for the card: {{.CardErr}}</p>{{end}}{{end}}
+    <button type="submit">Finish</button>
+  </form>
   <p class="hint">Next: {{if .Doc.Capabilities.SyncHub}}add your devices in Syncthing, and choose what to back up on
   the Backups page{{else}}add computers on the Backups page{{end}}.</p>
   {{end}}

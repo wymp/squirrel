@@ -38,3 +38,10 @@ Each capability combination can be set up end to end from a phone, writing only 
   drive, confirm erasing it, type the unit key's last characters.
 - **Left:** the network step (Wi-Fi scan and choice, Ethernet detected: needs 0015's helper operations), adopting an
   existing drive (0021), leaving setup mode for the real network (§4), and showing which local address and port to forward.
+
+
+## Progress (2026-12-27)
+- **The card leaves the SD card as setup finishes:** on a unit that made its own identity, the summary says the card
+  is on the SD card and offers, ticked, to remove it as setup finishes; the owner confirms with the unit key's last
+  characters, as on Settings → Unit key. Wrong or missing characters leave the card and setup unfinished; unticked,
+  setup finishes and Settings → Unit key keeps flagging the card.

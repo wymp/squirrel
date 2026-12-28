@@ -57,6 +57,14 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, status int,
 		if s.Storage != nil {
 			s.storageData(r.Context(), &d)
 		}
+		if s.UnitKey != nil {
+			// The card left on the boot partition (a unit that made its own identity) can go as setup finishes.
+			on, err := s.UnitKey.CardOnBoot(r.Context())
+			d.UnitKey = &unitKeyData{CardOnBoot: on}
+			if err != nil {
+				d.UnitKey.CardErr = helperMessage(err)
+			}
+		}
 	}
 	if results, _ := s.Results(); results != nil {
 		if res, ok := results["caddy"]; ok {
@@ -93,8 +101,29 @@ func (s *Server) setupRole(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/setup?step=ssh", http.StatusSeeOther)
 }
 
-// setupFinish ends setup mode.
+// setupFinish ends setup mode, removing the unit card from the boot partition first if the owner asked: they confirm
+// they have it by typing the unit key's last characters, as on Settings → Unit key.
 func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if c := s.Config.Get().Capabilities; !c.SyncHub && !c.BackupTarget {
+		s.renderSetup(w, r, http.StatusBadRequest, "role", "Choose what this unit is for first.", nil)
+		return
+	}
+	if s.UnitKey != nil && r.PostFormValue("remove_card") == "yes" {
+		suffix := strings.TrimSpace(r.PostFormValue("key_suffix"))
+		if suffix == "" {
+			s.renderSetup(w, r, http.StatusBadRequest, "done", "Type the last 4 characters of the unit key, from your "+
+				"card, to remove the card from the SD card; or untick that box to keep it there for now.", nil)
+			return
+		}
+		if err := s.UnitKey.RemoveCard(r.Context(), suffix); err != nil {
+			s.Log.Warn("setup: removing the card from the boot partition", "err", err)
+			s.renderSetup(w, r, http.StatusBadRequest, "done", "Setup isn't finished, and the card is still on the SD "+
+				"card: "+helperMessage(err)+".", nil)
+			return
+		}
+		s.Log.Info("setup: the unit card was removed from the boot partition")
+	}
 	_, err := s.Config.Update(s.Config.Get().Revision, func(d *config.Document) error {
 		if !d.Capabilities.SyncHub && !d.Capabilities.BackupTarget {
 			return errNoRole

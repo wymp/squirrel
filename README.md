@@ -23,8 +23,9 @@ There's no ready-made image yet either: install it on Raspberry Pi OS.
 ## Installing on Raspberry Pi OS
 
 1. Flash **Raspberry Pi OS Lite (64-bit)** with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In its
-   customisation, set your user, turn SSH on, and leave the hostname as `raspberrypi`: squirrel names the unit after
-   its ID (`squirrel-xxxxxxxx`) so its dashboard is at `https://squirrel-xxxxxxxx.local`.
+   customisation, set your user and turn SSH on. Leave the hostname as `raspberrypi` and squirrel names the unit after
+   its ID (`squirrel-xxxxxxxx`); give it your own name and it keeps it, and answers to `squirrel-xxxxxxxx.local` too.
+   Either way its dashboard is at `https://squirrel-xxxxxxxx.local`.
 2. Boot it on your network, log in over SSH, and update it: `sudo apt update && sudo apt full-upgrade -y && sudo reboot`.
 3. Install squirrel:
 
@@ -38,6 +39,14 @@ There's no ready-made image yet either: install it on Raspberry Pi OS.
    signs its own), log in with the setup code, and follow the setup.
 
 Packages update themselves from then on. Uninstall with `sudo apt purge squirrel squirrel-archive-keyring`.
+
+### Giving units their identity on another computer
+
+A unit makes its own identity on first boot. To make it beforehand instead (for a unit you're giving someone, or a
+batch of them), run `squirrel-provision` on any computer against the freshly flashed SD card: it writes the identity
+to the boot partition and the unit's card next to you, so the card never has to come off the unit. Each release has it
+for Linux, macOS and Windows (`squirrel-provision_<version>_<os>_<arch>`), with a `SHA256SUMS` signed by the same key
+as the apt repository; the archive's README.txt has the steps.
 
 | Read | For |
 |---|---|
