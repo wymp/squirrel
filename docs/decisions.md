@@ -481,7 +481,7 @@ security-sensitive appliance, for little gain on these pages.
 **History:**
 - 2026-12-25: proposed with task 0027.
 
-## S30: The image is the published Raspberry Pi OS Lite with squirrel installed in a chroot (Proposed)
+## S30: The image is the published Raspberry Pi OS Lite with squirrel installed in a chroot (Accepted)
 
 `scripts/build-image.sh` takes the newest Raspberry Pi OS Lite (64-bit) from Raspberry Pi Imager's own list, checks
 it against the published checksum, grows its root partition, and in a chroot runs the same `install.sh` an owner runs
@@ -501,6 +501,7 @@ network on first boot, and the owner sees a stock unit until it finishes).
 
 **History:**
 - 2026-12-27: proposed with task 0009, answering O2 (spike 0003); the author asked for an image CI keeps current.
+- 2026-12-27: accepted by the author.
 
 ---
 

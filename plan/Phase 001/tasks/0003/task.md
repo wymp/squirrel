@@ -1,6 +1,6 @@
 # 0003 - Spike: choose the image builder
 
-**Status:** Decided (S30); the proof of concept boots on hardware with 0009  
+**Status:** Decided (S30, accepted 2026-12-27); the proof of concept boots on hardware with 0009  
 **Phase:** Phase 001 - Foundations and spikes
 
 ## Goal

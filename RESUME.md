@@ -17,8 +17,9 @@ agent can pick up where the last one stopped. It lists what's next, not what's d
    cipher benchmark; then the "done when" runs of 0067 and 0014 on real Raspberry Pi OS Lite, including the `.local`
    alias on a renamed Pi (0010) and a port scan in each mode (0013).
 2. **The image (0009, S30):** `scripts/build-image.sh` and `.github/workflows/image.yml` exist; the first CI build
-   publishes `image-<version>-<base date>` and Pages' `imager.json`. Run the Image workflow once the postinst that
-   enables units in a chroot is in a stable release (0.1.0's isn't, so an image of it fails its own check), then boot
+   publishes `image-<version>-<base date>` and Pages' `imager.json`. Run the Image workflow once 0.1.1 (tagged
+   2026-12-27, the first release whose postinst enables units in a chroot) reaches stable after its soak, about
+   2027-01-03; an image of 0.1.0 fails its own check, then boot
    it on the Pi 3 and Pi 4 with and without Imager's settings, and turn on the workflow's daily schedule. It closes
    0010.
 3. **On hardware later:** the overview (0028) with real data on a test hub; pairing a real laptop and phone from
